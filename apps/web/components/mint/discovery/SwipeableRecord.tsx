@@ -15,6 +15,7 @@ import {
 } from 'react';
 import type { Song } from '../lib/types';
 import { VinylRecord } from '../player/VinylRecord';
+import { CoverArt } from '../player/CoverArt';
 
 export interface SwipeHandle {
   skip: () => void;
@@ -27,7 +28,7 @@ const VELOCITY_COMMIT = 700;
 export const SwipeableRecord = forwardRef<
   SwipeHandle,
   {
-    song: Song;
+    song: Pick<Song, 'artwork'>;
     size: number;
     spinning: boolean;
     reducedMotion: boolean;
@@ -110,7 +111,7 @@ export const SwipeableRecord = forwardRef<
   ) => {
     if (busy) return;
     const w = typeof window !== 'undefined' ? window.innerWidth : 800;
-    const threshold = w * COMMIT_DISTANCE_RATIO;
+    const threshold = Math.min(w, size) * COMMIT_DISTANCE_RATIO;
     const { offset, velocity } = info;
     if (offset.x > threshold || velocity.x > VELOCITY_COMMIT) {
       void runCollect();
@@ -146,7 +147,7 @@ export const SwipeableRecord = forwardRef<
             boxShadow: '0 20px 50px rgba(0,0,0,0.5)',
           }}
         >
-          {song.artwork.imageUrl && (
+          {song.artwork.releaseId ? <CoverArt releaseId={song.artwork.releaseId} coverUrl={song.artwork.imageUrl} /> : song.artwork.imageUrl && (
             // eslint-disable-next-line @next/next/no-img-element
             <img src={song.artwork.imageUrl} alt="" className="h-full w-full rounded-lg object-cover" />
           )}

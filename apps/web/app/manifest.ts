@@ -2,9 +2,9 @@ import type { MetadataRoute } from 'next';
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: 'MintMusic — hear it fresh.',
-    short_name: 'MintMusic',
-    description: 'Discover music as spinning vinyl. Swipe to collect.',
+    name: 'mintmusic — fresh pressings, every day.',
+    short_name: 'mintmusic',
+    description: 'Explore local scenes, hear 15-second hooks and collect exclusive recordings.',
     id: '/',
     start_url: '/',
     scope: '/',

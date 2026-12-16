@@ -25,6 +25,7 @@ enum CreatorStatus {
 
 enum ReleaseType {
   single
+  ep
   album
   music_video
   visualizer
@@ -87,34 +88,59 @@ enum BroadcastLicenseType {
 }
 
 model User {
-  id        String   @id @default(cuid())
-  email     String   @unique
-  name      String
-  image     String?
-  role      UserRole @default(collector)
-  creatorStatus CreatorStatus @default(none) @map("creator_status")
-  walletAddress String? @map("wallet_address")
-  stripeConnectAccountId String? @map("stripe_connect_account_id")
-  stripeConnectChargesEnabled Boolean @default(false) @map("stripe_charges_enabled")
-  stripeConnectPayoutsEnabled Boolean @default(false) @map("stripe_payouts_enabled")
-  provider  String
-  providerAccountId String @map("provider_account_id")
-  createdAt DateTime @default(now()) @map("created_at")
-  updatedAt DateTime @updatedAt @map("updated_at")
+  listenerProfile ListenerProfile?
+  savedHooks SavedHook[]
+  memberships       SceneMembership[]      @relation("SceneMembership_user")
+  splits            ReleaseSplit[]         @relation("ReleaseSplit_beneficiary")
+  verifications     HumanVerification[]    @relation("HumanVerification_creator")
+  reviews           HumanVerification[]    @relation("HumanVerification_reviewer")
+  epk               DynamicEpk?            @relation("DynamicEpk_creator")
+  accounts          WalletAccount[]        @relation("WalletAccount_owner")
+  transactions      WalletTransaction[]    @relation("WalletTransaction_actor")
+  fundings          WalletFunding[]        @relation("WalletFunding_user")
+  licenses          MicroSyncLicense[]     @relation("MicroSyncLicense_buyer")
+  issuedLicenses    MicroSyncLicense[]     @relation("MicroSyncLicense_creator")
+  editions          CollectorEdition[]     @relation("CollectorEdition_owner")
+  primaryEditions   CollectorEdition[]     @relation("CollectorEdition_primaryBuyer")
+  listings          CollectorListing[]     @relation("CollectorListing_seller")
+  purchasedListings CollectorListing[]     @relation("CollectorListing_buyer")
+  outgoingTransfers CollectorTransfer[]    @relation("CollectorTransfer_fromUser")
+  incomingTransfers CollectorTransfer[]    @relation("CollectorTransfer_toUser")
+  subscription      SupporterSubscription? @relation("SupporterSubscription_user")
+  allocations       PayoutAllocation[]     @relation("PayoutAllocation_beneficiary")
+  invitesIssued     AlphaCohortInvite[]    @relation("AlphaCohortInvite_issuedBy")
+  invite            AlphaCohortInvite?     @relation("AlphaCohortInvite_redeemedBy")
+  feedback          AlphaFeedback[]        @relation("AlphaFeedback_user")
+  alphaEvents       AlphaEvent[]           @relation("AlphaEvent_user")
 
-  socialLinks       SocialLink[]
-  creatorProfile    CreatorProfile?
-  mediaAssets       MediaAsset[]
-  releases          Release[]
-  posts             Post[]
-  followers         Follow[]       @relation("CreatorFollows")
-  following         Follow[]       @relation("CollectorFollows")
-  purchases         Purchase[]
-  playEvents        PlayEvent[]
-  radioOptIns       RadioOptIn[]
-  tasteConnections  TasteConnection[]
-  tasteProfile      TasteProfile?
-  playbackSessions  PlaybackSession[]
+  id                          String        @id @default(cuid())
+  email                       String        @unique
+  name                        String
+  image                       String?
+  role                        UserRole      @default(collector)
+  creatorStatus               CreatorStatus @default(none) @map("creator_status")
+  walletAddress               String?       @map("wallet_address")
+  stripeConnectAccountId      String?       @map("stripe_connect_account_id")
+  stripeConnectChargesEnabled Boolean       @default(false) @map("stripe_charges_enabled")
+  stripeConnectPayoutsEnabled Boolean       @default(false) @map("stripe_payouts_enabled")
+  provider                    String
+  providerAccountId           String        @map("provider_account_id")
+  createdAt                   DateTime      @default(now()) @map("created_at")
+  updatedAt                   DateTime      @updatedAt @map("updated_at")
+
+  socialLinks            SocialLink[]
+  creatorProfile         CreatorProfile?
+  mediaAssets            MediaAsset[]
+  releases               Release[]
+  posts                  Post[]
+  followers              Follow[]                @relation("CreatorFollows")
+  following              Follow[]                @relation("CollectorFollows")
+  purchases              Purchase[]
+  playEvents             PlayEvent[]
+  radioOptIns            RadioOptIn[]
+  tasteConnections       TasteConnection[]
+  tasteProfile           TasteProfile?
+  playbackSessions       PlaybackSession[]
   accountDeletionRequest AccountDeletionRequest?
 
   @@map("users")
@@ -151,6 +177,10 @@ model SocialLink {
 }
 
 model CreatorProfile {
+  city        String?
+  sceneSlug   String? @map("scene_slug")
+  countryCode String? @map("country_code")
+
   id          String   @id @default(cuid())
   userId      String   @unique @map("user_id")
   displayName String   @map("display_name")
@@ -166,27 +196,37 @@ model CreatorProfile {
 }
 
 model MediaAsset {
-  id              String                @id @default(cuid())
-  creatorId       String                @map("creator_id")
-  filename        String
-  mimeType        String                @map("mime_type")
-  format          MediaFormat
-  byteSize        BigInt                @map("byte_size")
-  durationMs      Int?                  @map("duration_ms")
-  storageKey      String                @map("storage_key")
-  streamKey       String?               @map("stream_key")
-  processingStatus MediaProcessingStatus @default(pending) @map("processing_status")
-  checksumSha256  String?               @map("checksum_sha256")
-  drmStatus       DrmPackagingStatus    @default(none) @map("drm_status")
-  contentKeyId    String?               @map("content_key_id")
-  hlsManifestKey  String?               @map("hls_manifest_key")
-  dashManifestKey String?               @map("dash_manifest_key")
-  widevineReady   Boolean               @default(false) @map("widevine_ready")
-  fairplayReady   Boolean               @default(false) @map("fairplay_ready")
-  createdAt       DateTime              @default(now()) @map("created_at")
-  updatedAt       DateTime              @updatedAt @map("updated_at")
+  hookStorageKey String?                @map("hook_storage_key")
+  hookStartMs    Int?                   @map("hook_start_ms")
+  hookEndMs      Int?                   @map("hook_end_ms")
+  hookStatus     MediaProcessingStatus? @map("hook_status")
+  hookError      String?                @map("hook_error")
+  hookRevision   Int                    @default(0) @map("hook_revision")
+  isDemo         Boolean                @default(false) @map("is_demo")
+  privateProof   Boolean                @default(false) @map("private_proof")
+  proofs         HumanVerification[]    @relation("HumanVerification_proofAsset")
 
-  creator User     @relation(fields: [creatorId], references: [id], onDelete: Cascade)
+  id               String                @id @default(cuid())
+  creatorId        String                @map("creator_id")
+  filename         String
+  mimeType         String                @map("mime_type")
+  format           MediaFormat
+  byteSize         BigInt                @map("byte_size")
+  durationMs       Int?                  @map("duration_ms")
+  storageKey       String                @map("storage_key")
+  streamKey        String?               @map("stream_key")
+  processingStatus MediaProcessingStatus @default(pending) @map("processing_status")
+  checksumSha256   String?               @map("checksum_sha256")
+  drmStatus        DrmPackagingStatus    @default(none) @map("drm_status")
+  contentKeyId     String?               @map("content_key_id")
+  hlsManifestKey   String?               @map("hls_manifest_key")
+  dashManifestKey  String?               @map("dash_manifest_key")
+  widevineReady    Boolean               @default(false) @map("widevine_ready")
+  fairplayReady    Boolean               @default(false) @map("fairplay_ready")
+  createdAt        DateTime              @default(now()) @map("created_at")
+  updatedAt        DateTime              @updatedAt @map("updated_at")
+
+  creator  User              @relation(fields: [creatorId], references: [id], onDelete: Cascade)
   releases Release[]
   tracks   Track[]
   drmJobs  DrmPackagingJob[]
@@ -196,20 +236,44 @@ model MediaAsset {
 }
 
 model Release {
-  id          String      @id @default(cuid())
-  creatorId   String      @map("creator_id")
-  mediaAssetId String?    @map("media_asset_id")
-  type        ReleaseType
-  title       String
-  description String?
-  coverUrl    String?     @map("cover_url")
-  genreTags   String[]    @default([]) @map("genre_tags")
-  priceCents  Int         @map("price_cents")
-  currency    String      @default("usd")
-  published   Boolean     @default(false)
-  publishedAt DateTime?   @map("published_at")
-  createdAt   DateTime    @default(now()) @map("created_at")
-  updatedAt   DateTime    @updatedAt @map("updated_at")
+  savedHooks SavedHook[]
+  tempoBpm         Int?               @map("tempo_bpm")
+  moodTags         String[]           @default([]) @map("mood_tags")
+  freshnessTier    FreshnessTier      @default(new_release) @map("freshness_tier")
+  offerType        ReleaseOfferType   @default(standard) @map("offer_type")
+  streamPolicy     StreamPolicy       @default(owned) @map("stream_policy")
+  rightsAttestedAt DateTime?          @map("rights_attested_at")
+  rightsVersion    String?            @map("rights_version")
+  syncEnabled      Boolean            @default(false) @map("sync_enabled")
+  syncTiers        SyncTier[]         @default([]) @map("sync_tiers")
+  hookTrackId      String?            @map("hook_track_id")
+  sceneSlug        String?            @map("scene_slug")
+  scene            Scene?             @relation("Release_scene", fields: [sceneSlug], references: [slug], onDelete: Restrict)
+  hookTrack        Track?             @relation("Release_hookTrack", fields: [hookTrackId], references: [id], onDelete: Restrict)
+  splits           ReleaseSplit[]     @relation("ReleaseSplit_release")
+  licenses         MicroSyncLicense[] @relation("MicroSyncLicense_release")
+  series           CollectorSeries[]  @relation("CollectorSeries_release")
+  allocations      PayoutAllocation[] @relation("PayoutAllocation_release")
+
+  id           String      @id @default(cuid())
+  creatorId    String      @map("creator_id")
+  mediaAssetId String?     @map("media_asset_id")
+  type         ReleaseType
+  title        String
+  description  String?
+  coverUrl     String?     @map("cover_url")
+  videoUrl     String?     @map("video_url")
+  youtubeUrl   String?     @map("youtube_url")
+  spotifyUrl   String?     @map("spotify_url")
+  soundcloudUrl String?    @map("soundcloud_url")
+  appleMusicUrl String?    @map("apple_music_url")
+  genreTags    String[]    @default([]) @map("genre_tags")
+  priceCents   Int         @map("price_cents")
+  currency     String      @default("usd")
+  published    Boolean     @default(false)
+  publishedAt  DateTime?   @map("published_at")
+  createdAt    DateTime    @default(now()) @map("created_at")
+  updatedAt    DateTime    @updatedAt @map("updated_at")
 
   creator    User        @relation(fields: [creatorId], references: [id], onDelete: Cascade)
   mediaAsset MediaAsset? @relation(fields: [mediaAssetId], references: [id])
@@ -218,12 +282,19 @@ model Release {
   posts      Post[]
   playEvents PlayEvent[]
 
+  @@index([moodTags], type: Gin)
+  @@index([published, publishedAt, id])
+  @@index([freshnessTier, publishedAt])
+  @@index([sceneSlug, publishedAt])
   @@index([creatorId, published])
   @@index([type])
   @@map("releases")
 }
 
 model Track {
+  hookReleases Release[]          @relation("Release_hookTrack")
+  licenses     MicroSyncLicense[] @relation("MicroSyncLicense_track")
+
   id           String @id @default(cuid())
   releaseId    String @map("release_id")
   title        String
@@ -269,7 +340,21 @@ model Follow {
   @@map("follows")
 }
 
+model SavedHook {
+  userId    String   @map("user_id")
+  releaseId String   @map("release_id")
+  savedAt   DateTime @default(now()) @map("saved_at")
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  release   Release  @relation(fields: [releaseId], references: [id], onDelete: Cascade)
+
+  @@id([userId, releaseId])
+  @@map("saved_hooks")
+}
+
 model Purchase {
+  walletTransactionId String?            @unique @map("wallet_transaction_id")
+  walletTransaction   WalletTransaction? @relation("Purchase_walletTransaction", fields: [walletTransactionId], references: [id], onDelete: Restrict)
+
   id              String   @id @default(cuid())
   collectorId     String   @map("collector_id")
   releaseId       String   @map("release_id")
@@ -286,18 +371,35 @@ model Purchase {
 }
 
 model PlayEvent {
-  id          String   @id @default(cuid())
-  userId      String   @map("user_id")
-  releaseId   String   @map("release_id")
-  source      String   // collection | discovery | radio | feed
-  deviceType  String?  @map("device_type")
-  regionCode  String?  @map("region_code")
-  listenedMs  Int      @default(0) @map("listened_ms")
-  createdAt   DateTime @default(now()) @map("created_at")
+  city            String?
+  sceneSlug       String?          @map("scene_slug")
+  countryCode     String?          @map("country_code")
+  sessionId       String?          @map("session_id")
+  eventId         String?          @map("event_id")
+  kind            PlaybackKind     @default(full)
+  eventType       PlayEventType    @default(progress) @map("event_type")
+  eligibleMs      Int              @default(0) @map("eligible_ms")
+  exclusionReason String?          @map("exclusion_reason")
+  synthetic       Boolean          @default(false)
+  session         PlaybackSession? @relation("PlayEvent_session", fields: [sessionId], references: [id], onDelete: Restrict)
+
+  id         String   @id @default(cuid())
+  userId     String   @map("user_id")
+  releaseId  String   @map("release_id")
+  source     String // collection | discovery | radio | feed
+  deviceType String?  @map("device_type")
+  regionCode String?  @map("region_code")
+  listenedMs Int      @default(0) @map("listened_ms")
+  createdAt  DateTime @default(now()) @map("created_at")
 
   user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
   release Release @relation(fields: [releaseId], references: [id], onDelete: Cascade)
 
+  @@unique([userId, eventId])
+  @@index([sceneSlug, createdAt])
+  @@index([releaseId, city, createdAt])
+  @@index([userId, kind, createdAt])
+  @@index([sessionId], map: "play_event_session")
   @@index([releaseId, createdAt])
   @@index([userId, createdAt])
   @@map("play_events")
@@ -381,6 +483,16 @@ model TasteProfile {
 }
 
 model PlaybackSession {
+  kind                PlaybackKind @default(full)
+  mediaAssetId        String?      @map("media_asset_id")
+  lastReportedMs      Int          @default(0) @map("last_reported_ms")
+  lastReportedAt      DateTime?    @map("last_reported_at")
+  deviceHash          String?      @map("device_hash")
+  parentHookSessionId String?      @map("parent_hook_session_id")
+  closedAt            DateTime?    @map("closed_at")
+  durationMs          Int?         @map("duration_ms")
+  events              PlayEvent[]  @relation("PlayEvent_session")
+
   id         String   @id @default(cuid())
   userId     String   @map("user_id")
   releaseId  String   @map("release_id")
@@ -393,6 +505,8 @@ model PlaybackSession {
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
+  @@unique([parentHookSessionId])
+  @@index([userId, kind, createdAt])
   @@index([tokenHash])
   @@index([userId, releaseId])
   @@map("playback_sessions")
@@ -428,4 +542,580 @@ model DrmPackagingJob {
 
   @@index([mediaAssetId, status])
   @@map("drm_packaging_jobs")
+}
+
+enum FreshnessTier {
+  new_release
+  rising
+  established
+}
+
+enum ReleaseOfferType {
+  standard
+  micro_drop
+}
+
+enum StreamPolicy {
+  owned
+  public_full
+  hook_only
+}
+
+enum PlaybackKind {
+  hook
+  full
+}
+
+enum PlayEventType {
+  start
+  progress
+  complete
+  expand
+  skip
+}
+
+enum SyncTier {
+  creator
+  commercial
+}
+
+enum VerificationStatus {
+  pending
+  approved
+  rejected
+  revoked
+}
+
+enum AutoCheckStatus {
+  not_run
+  passed
+  flagged
+  unavailable
+}
+
+enum InquiryStatus {
+  new
+  contacted
+  accepted
+  declined
+  archived
+}
+
+enum LedgerEnvironment {
+  sandbox
+  live
+}
+
+enum AccountKind {
+  spending
+  earnings
+  seller
+  platform
+  funding_clearing
+  supporter_escrow
+}
+
+enum TransactionKind {
+  top_up
+  drop_purchase
+  sync_purchase
+  edition_primary
+  edition_resale
+  subscription_charge
+  pool_distribution
+  pool_refund
+  reversal
+}
+
+enum EditionTier {
+  discovery
+  core
+}
+
+enum ListingStatus {
+  active
+  sold
+  cancelled
+}
+
+enum SubscriptionStatus {
+  active
+  past_due
+  cancelled
+}
+
+enum PoolStatus {
+  open
+  settled
+  refunded
+}
+
+enum FeedbackCategory {
+  bug
+  feature
+  usability
+  other
+}
+
+enum FeedbackStatus {
+  new
+  triaged
+  resolved
+}
+
+enum AlphaRole {
+  listener
+  artist
+  buyer
+}
+
+model Scene {
+  id String @id @default(cuid())
+  createdAt DateTime @default(now()) @map("created_at")
+  slug String @unique
+  name String
+  city String
+  countryCode String @map("country_code")
+  genre String
+  releases Release[] @relation("Release_scene")
+  members SceneMembership[] @relation("SceneMembership_scene")
+  @@map("scenes")
+}
+
+model SceneMembership {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now()) @map("created_at")
+  userId    String   @map("user_id")
+  sceneSlug String   @map("scene_slug")
+  user      User     @relation("SceneMembership_user", fields: [userId], references: [id], onDelete: Restrict)
+  scene     Scene    @relation("SceneMembership_scene", fields: [sceneSlug], references: [slug], onDelete: Restrict)
+
+  @@unique([userId, sceneSlug])
+  @@map("scene_memberships")
+}
+
+model ReleaseSplit {
+  id            String   @id @default(cuid())
+  createdAt     DateTime @default(now()) @map("created_at")
+  releaseId     String   @map("release_id")
+  beneficiaryId String   @map("beneficiary_id")
+  shareBps      Int      @map("share_bps")
+  release       Release  @relation("ReleaseSplit_release", fields: [releaseId], references: [id], onDelete: Restrict)
+  beneficiary   User     @relation("ReleaseSplit_beneficiary", fields: [beneficiaryId], references: [id], onDelete: Restrict)
+
+  @@unique([releaseId, beneficiaryId])
+  @@map("release_splits")
+}
+
+model HumanVerification {
+  id                 String             @id @default(cuid())
+  createdAt          DateTime           @default(now()) @map("created_at")
+  updatedAt          DateTime           @updatedAt @map("updated_at")
+  creatorId          String             @map("creator_id")
+  proofAssetId       String?            @map("proof_asset_id")
+  proofProfileUrl    String?            @map("proof_profile_url")
+  attestedAt         DateTime           @map("attested_at")
+  attestationVersion String             @map("attestation_version")
+  status             VerificationStatus @default(pending)
+  autoCheckStatus    AutoCheckStatus    @default(not_run) @map("auto_check_status")
+  autoCheckMetadata  Json?              @map("auto_check_metadata")
+  reviewerId         String?            @map("reviewer_id")
+  reviewedAt         DateTime?          @map("reviewed_at")
+  reviewReason       String?            @map("review_reason")
+  creator            User               @relation("HumanVerification_creator", fields: [creatorId], references: [id], onDelete: Restrict)
+  reviewer           User?              @relation("HumanVerification_reviewer", fields: [reviewerId], references: [id], onDelete: Restrict)
+  proofAsset         MediaAsset?        @relation("HumanVerification_proofAsset", fields: [proofAssetId], references: [id], onDelete: Restrict)
+
+  @@index([creatorId, createdAt])
+  @@index([status, createdAt])
+  @@map("human_verifications")
+}
+
+model DynamicEpk {
+  id             String           @id @default(cuid())
+  createdAt      DateTime         @default(now()) @map("created_at")
+  updatedAt      DateTime         @updatedAt @map("updated_at")
+  creatorId      String           @unique @map("creator_id")
+  slug           String           @unique
+  headline       String?
+  bio            String?
+  techRider      String?          @map("tech_rider")
+  techRiderUrl   String?          @map("tech_rider_url")
+  pressLinks     Json             @default("[]") @map("press_links")
+  pressPhotos    String[]         @default([]) @map("press_photos")
+  highlights     String[]         @default([])
+  published      Boolean          @default(false)
+  bookingEnabled Boolean          @default(true) @map("booking_enabled")
+  creator        User             @relation("DynamicEpk_creator", fields: [creatorId], references: [id], onDelete: Restrict)
+  inquiries      BookingInquiry[] @relation("BookingInquiry_epk")
+
+  @@map("dynamic_epks")
+}
+
+model BookingInquiry {
+  id           String        @id @default(cuid())
+  createdAt    DateTime      @default(now()) @map("created_at")
+  updatedAt    DateTime      @updatedAt @map("updated_at")
+  epkId        String        @map("epk_id")
+  contactName  String        @map("contact_name")
+  email        String
+  organization String?
+  city         String?
+  eventDate    DateTime?     @map("event_date")
+  budgetCents  Int?          @map("budget_cents")
+  message      String
+  status       InquiryStatus @default(new)
+  epk          DynamicEpk    @relation("BookingInquiry_epk", fields: [epkId], references: [id], onDelete: Restrict)
+
+  @@index([epkId, status, createdAt])
+  @@map("booking_inquiries")
+}
+
+model LedgerDeployment {
+  id          Int               @id @default(1)
+  environment LedgerEnvironment
+
+  @@map("ledger_deployment")
+}
+
+model WalletAccount {
+  id            String            @id @default(cuid())
+  createdAt     DateTime          @default(now()) @map("created_at")
+  updatedAt     DateTime          @updatedAt @map("updated_at")
+  accountKey    String            @unique @map("account_key")
+  ownerId       String?           @map("owner_id")
+  kind          AccountKind
+  environment   LedgerEnvironment
+  currency      String            @default("usd")
+  balanceMicros BigInt            @default(0) @map("balance_micros")
+  owner         User?             @relation("WalletAccount_owner", fields: [ownerId], references: [id], onDelete: Restrict)
+  entries       LedgerEntry[]     @relation("LedgerEntry_account")
+
+  @@index([ownerId, environment, kind])
+  @@map("wallet_accounts")
+}
+
+model WalletTransaction {
+  id           String             @id @default(cuid())
+  createdAt    DateTime           @default(now()) @map("created_at")
+  kind         TransactionKind
+  environment  LedgerEnvironment
+  currency     String             @default("usd")
+  actorId      String?            @map("actor_id")
+  grossMicros  BigInt             @map("gross_micros")
+  businessKey  String             @unique @map("business_key")
+  externalRef  String?            @unique @map("external_ref")
+  reversalOfId String?            @unique @map("reversal_of_id")
+  metadata     Json
+  purchase     Purchase?          @relation("Purchase_walletTransaction")
+  actor        User?              @relation("WalletTransaction_actor", fields: [actorId], references: [id], onDelete: Restrict)
+  reversalOf   WalletTransaction? @relation("WalletTransaction_reversalOf", fields: [reversalOfId], references: [id], onDelete: Restrict)
+  reversal     WalletTransaction? @relation("WalletTransaction_reversalOf")
+  entries      LedgerEntry[]      @relation("LedgerEntry_transaction")
+  keys         IdempotencyKey[]   @relation("IdempotencyKey_transaction")
+  funding      WalletFunding?     @relation("WalletFunding_transaction")
+  license      MicroSyncLicense?  @relation("MicroSyncLicense_walletTransaction")
+  transfer     CollectorTransfer? @relation("CollectorTransfer_walletTransaction")
+  chargedPool  MonthlyPayoutPool? @relation("MonthlyPayoutPool_chargeTransaction")
+  settledPool  MonthlyPayoutPool? @relation("MonthlyPayoutPool_settlementTransaction")
+
+  @@index([actorId, createdAt])
+  @@index([kind, createdAt])
+  @@map("wallet_transactions")
+}
+
+model LedgerEntry {
+  id            String            @id @default(cuid())
+  createdAt     DateTime          @default(now()) @map("created_at")
+  transactionId String            @map("transaction_id")
+  accountId     String            @map("account_id")
+  amountMicros  BigInt            @map("amount_micros")
+  transaction   WalletTransaction @relation("LedgerEntry_transaction", fields: [transactionId], references: [id], onDelete: Restrict)
+  account       WalletAccount     @relation("LedgerEntry_account", fields: [accountId], references: [id], onDelete: Restrict)
+
+  @@unique([transactionId, accountId])
+  @@index([accountId, createdAt])
+  @@map("ledger_entries")
+}
+
+model IdempotencyKey {
+  id             String             @id @default(cuid())
+  createdAt      DateTime           @default(now()) @map("created_at")
+  actorScope     String             @map("actor_scope")
+  operation      String
+  key            String
+  requestHash    String             @map("request_hash")
+  transactionId  String?            @map("transaction_id")
+  responseStatus Int                @map("response_status")
+  responseBody   Json               @map("response_body")
+  transaction    WalletTransaction? @relation("IdempotencyKey_transaction", fields: [transactionId], references: [id], onDelete: Restrict)
+
+  @@unique([actorScope, operation, key])
+  @@map("idempotency_keys")
+}
+
+model WalletFunding {
+  id            String             @id @default(cuid())
+  createdAt     DateTime           @default(now()) @map("created_at")
+  userId        String             @map("user_id")
+  amountCents   Int                @map("amount_cents")
+  checkoutId    String?            @unique @map("checkout_id")
+  paymentId     String?            @unique @map("payment_id")
+  eventId       String?            @unique @map("event_id")
+  transactionId String?            @unique @map("transaction_id")
+  user          User               @relation("WalletFunding_user", fields: [userId], references: [id], onDelete: Restrict)
+  transaction   WalletTransaction? @relation("WalletFunding_transaction", fields: [transactionId], references: [id], onDelete: Restrict)
+
+  @@map("wallet_fundings")
+}
+
+model MicroSyncLicense {
+  id                  String            @id @default(cuid())
+  createdAt           DateTime          @default(now()) @map("created_at")
+  releaseId           String            @map("release_id")
+  trackId             String?           @map("track_id")
+  buyerId             String            @map("buyer_id")
+  creatorId           String            @map("creator_id")
+  tier                SyncTier
+  priceCents          Int               @map("price_cents")
+  artistMicros        BigInt            @map("artist_micros")
+  platformMicros      BigInt            @map("platform_micros")
+  licenseCode         String            @unique @map("license_code")
+  issuedAt            DateTime          @map("issued_at")
+  licenseeName        String            @map("licensee_name")
+  projectName         String            @map("project_name")
+  intendedUse         String            @map("intended_use")
+  rightsAttestedAt    DateTime          @map("rights_attested_at")
+  rightsVersion       String            @map("rights_version")
+  termsVersion        String            @map("terms_version")
+  receiptPayload      Json              @map("receipt_payload")
+  receiptHash         String            @map("receipt_hash")
+  walletTransactionId String            @unique @map("wallet_transaction_id")
+  release             Release           @relation("MicroSyncLicense_release", fields: [releaseId], references: [id], onDelete: Restrict)
+  track               Track?            @relation("MicroSyncLicense_track", fields: [trackId], references: [id], onDelete: Restrict)
+  buyer               User              @relation("MicroSyncLicense_buyer", fields: [buyerId], references: [id], onDelete: Restrict)
+  creator             User              @relation("MicroSyncLicense_creator", fields: [creatorId], references: [id], onDelete: Restrict)
+  walletTransaction   WalletTransaction @relation("MicroSyncLicense_walletTransaction", fields: [walletTransactionId], references: [id], onDelete: Restrict)
+
+  @@index([buyerId, issuedAt])
+  @@index([creatorId, issuedAt])
+  @@map("micro_sync_licenses")
+}
+
+model CollectorSeries {
+  id                String             @id @default(cuid())
+  createdAt         DateTime           @default(now()) @map("created_at")
+  updatedAt         DateTime           @updatedAt @map("updated_at")
+  releaseId         String             @map("release_id")
+  tier              EditionTier
+  title             String
+  supply            Int
+  primaryPriceCents Int                @map("primary_price_cents")
+  perks             String[]           @default([])
+  published         Boolean            @default(false)
+  release           Release            @relation("CollectorSeries_release", fields: [releaseId], references: [id], onDelete: Restrict)
+  editions          CollectorEdition[] @relation("CollectorEdition_series")
+
+  @@index([releaseId, published])
+  @@map("collector_series")
+}
+
+model CollectorEdition {
+  id             String              @id @default(cuid())
+  createdAt      DateTime            @default(now()) @map("created_at")
+  updatedAt      DateTime            @updatedAt @map("updated_at")
+  seriesId       String              @map("series_id")
+  serialNumber   Int                 @map("serial_number")
+  ownerId        String?             @map("owner_id")
+  primaryBuyerId String?             @map("primary_buyer_id")
+  acquiredAt     DateTime?           @map("acquired_at")
+  transferCount  Int                 @default(0) @map("transfer_count")
+  series         CollectorSeries     @relation("CollectorEdition_series", fields: [seriesId], references: [id], onDelete: Restrict)
+  owner          User?               @relation("CollectorEdition_owner", fields: [ownerId], references: [id], onDelete: Restrict)
+  primaryBuyer   User?               @relation("CollectorEdition_primaryBuyer", fields: [primaryBuyerId], references: [id], onDelete: Restrict)
+  listings       CollectorListing[]  @relation("CollectorListing_edition")
+  transfers      CollectorTransfer[] @relation("CollectorTransfer_edition")
+
+  @@unique([seriesId, serialNumber])
+  @@unique([seriesId, primaryBuyerId])
+  @@index([ownerId, acquiredAt])
+  @@map("collector_editions")
+}
+
+model CollectorListing {
+  id          String             @id @default(cuid())
+  createdAt   DateTime           @default(now()) @map("created_at")
+  updatedAt   DateTime           @updatedAt @map("updated_at")
+  editionId   String             @map("edition_id")
+  sellerId    String             @map("seller_id")
+  priceCents  Int                @map("price_cents")
+  status      ListingStatus      @default(active)
+  buyerId     String?            @map("buyer_id")
+  soldAt      DateTime?          @map("sold_at")
+  cancelledAt DateTime?          @map("cancelled_at")
+  edition     CollectorEdition   @relation("CollectorListing_edition", fields: [editionId], references: [id], onDelete: Restrict)
+  seller      User               @relation("CollectorListing_seller", fields: [sellerId], references: [id], onDelete: Restrict)
+  buyer       User?              @relation("CollectorListing_buyer", fields: [buyerId], references: [id], onDelete: Restrict)
+  transfer    CollectorTransfer? @relation("CollectorTransfer_listing")
+
+  @@index([status, createdAt])
+  @@index([sellerId, status])
+  @@map("collector_listings")
+}
+
+model CollectorTransfer {
+  id                  String            @id @default(cuid())
+  createdAt           DateTime          @default(now()) @map("created_at")
+  editionId           String            @map("edition_id")
+  fromUserId          String?           @map("from_user_id")
+  toUserId            String            @map("to_user_id")
+  listingId           String?           @unique @map("listing_id")
+  walletTransactionId String            @unique @map("wallet_transaction_id")
+  priceCents          Int               @map("price_cents")
+  artistMicros        BigInt            @map("artist_micros")
+  platformMicros      BigInt            @map("platform_micros")
+  sellerMicros        BigInt            @map("seller_micros")
+  edition             CollectorEdition  @relation("CollectorTransfer_edition", fields: [editionId], references: [id], onDelete: Restrict)
+  fromUser            User?             @relation("CollectorTransfer_fromUser", fields: [fromUserId], references: [id], onDelete: Restrict)
+  toUser              User              @relation("CollectorTransfer_toUser", fields: [toUserId], references: [id], onDelete: Restrict)
+  listing             CollectorListing? @relation("CollectorTransfer_listing", fields: [listingId], references: [id], onDelete: Restrict)
+  walletTransaction   WalletTransaction @relation("CollectorTransfer_walletTransaction", fields: [walletTransactionId], references: [id], onDelete: Restrict)
+
+  @@index([editionId, createdAt])
+  @@index([toUserId, createdAt])
+  @@index([fromUserId, createdAt])
+  @@map("collector_transfers")
+}
+
+model SupporterSubscription {
+  id                String              @id @default(cuid())
+  createdAt         DateTime            @default(now()) @map("created_at")
+  updatedAt         DateTime            @updatedAt @map("updated_at")
+  userId            String              @unique @map("user_id")
+  status            SubscriptionStatus  @default(active)
+  priceCents        Int                 @default(599) @map("price_cents")
+  anniversaryDay    Int                 @map("anniversary_day")
+  periodStart       DateTime            @map("period_start")
+  periodEnd         DateTime            @map("period_end")
+  cancelAtPeriodEnd Boolean             @default(false) @map("cancel_at_period_end")
+  cancelledAt       DateTime?           @map("cancelled_at")
+  user              User                @relation("SupporterSubscription_user", fields: [userId], references: [id], onDelete: Restrict)
+  pools             MonthlyPayoutPool[] @relation("MonthlyPayoutPool_subscription")
+
+  @@map("supporter_subscriptions")
+}
+
+model MonthlyPayoutPool {
+  id                      String                @id @default(cuid())
+  createdAt               DateTime              @default(now()) @map("created_at")
+  subscriptionId          String                @map("subscription_id")
+  periodStart             DateTime              @map("period_start")
+  periodEnd               DateTime              @map("period_end")
+  grossMicros             BigInt                @map("gross_micros")
+  netMicros               BigInt                @map("net_micros")
+  poolMicros              BigInt                @map("pool_micros")
+  platformMicros          BigInt                @map("platform_micros")
+  eligibleMs              BigInt                @default(0) @map("eligible_ms")
+  status                  PoolStatus            @default(open)
+  chargeTransactionId     String                @unique @map("charge_transaction_id")
+  settlementTransactionId String?               @unique @map("settlement_transaction_id")
+  settledAt               DateTime?             @map("settled_at")
+  subscription            SupporterSubscription @relation("MonthlyPayoutPool_subscription", fields: [subscriptionId], references: [id], onDelete: Restrict)
+  chargeTransaction       WalletTransaction     @relation("MonthlyPayoutPool_chargeTransaction", fields: [chargeTransactionId], references: [id], onDelete: Restrict)
+  settlementTransaction   WalletTransaction?    @relation("MonthlyPayoutPool_settlementTransaction", fields: [settlementTransactionId], references: [id], onDelete: Restrict)
+  allocations             PayoutAllocation[]    @relation("PayoutAllocation_pool")
+
+  @@unique([subscriptionId, periodStart])
+  @@index([status, periodEnd])
+  @@map("monthly_payout_pools")
+}
+
+model PayoutAllocation {
+  id            String            @id @default(cuid())
+  createdAt     DateTime          @default(now()) @map("created_at")
+  poolId        String            @map("pool_id")
+  releaseId     String            @map("release_id")
+  beneficiaryId String            @map("beneficiary_id")
+  eligibleMs    BigInt            @map("eligible_ms")
+  amountMicros  BigInt            @map("amount_micros")
+  pool          MonthlyPayoutPool @relation("PayoutAllocation_pool", fields: [poolId], references: [id], onDelete: Restrict)
+  release       Release           @relation("PayoutAllocation_release", fields: [releaseId], references: [id], onDelete: Restrict)
+  beneficiary   User              @relation("PayoutAllocation_beneficiary", fields: [beneficiaryId], references: [id], onDelete: Restrict)
+
+  @@unique([poolId, releaseId, beneficiaryId])
+  @@map("payout_allocations")
+}
+
+model AlphaCohortInvite {
+  id           String      @id @default(cuid())
+  createdAt    DateTime    @default(now()) @map("created_at")
+  tokenHash    String      @unique @map("token_hash")
+  emailHash    String?     @map("email_hash")
+  cohort       String
+  issuedById   String      @map("issued_by_id")
+  redeemedById String?     @unique @map("redeemed_by_id")
+  expiresAt    DateTime    @map("expires_at")
+  redeemedAt   DateTime?   @map("redeemed_at")
+  revokedAt    DateTime?   @map("revoked_at")
+  allowedRoles AlphaRole[] @map("allowed_roles")
+  activeRole   AlphaRole?  @map("active_role")
+  issuedBy     User        @relation("AlphaCohortInvite_issuedBy", fields: [issuedById], references: [id], onDelete: Restrict)
+  redeemedBy   User?       @relation("AlphaCohortInvite_redeemedBy", fields: [redeemedById], references: [id], onDelete: Restrict)
+
+  @@map("alpha_cohort_invites")
+}
+
+model AlphaFeedback {
+  id            String           @id @default(cuid())
+  createdAt     DateTime         @default(now()) @map("created_at")
+  updatedAt     DateTime         @updatedAt @map("updated_at")
+  userId        String           @map("user_id")
+  category      FeedbackCategory
+  screen        String?
+  message       String
+  rating        Int?
+  clientVersion String?          @map("client_version")
+  status        FeedbackStatus   @default(new)
+  diagnostics   Json?
+  user          User             @relation("AlphaFeedback_user", fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([status, createdAt])
+  @@index([userId, createdAt])
+  @@map("alpha_feedback")
+}
+
+model AlphaEvent {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now()) @map("created_at")
+  userId    String   @map("user_id")
+  eventId   String   @map("event_id")
+  name      String
+  releaseId String?  @map("release_id")
+  elapsedMs Int?     @map("elapsed_ms")
+  user      User     @relation("AlphaEvent_user", fields: [userId], references: [id], onDelete: Restrict)
+
+  @@unique([userId, eventId])
+  @@map("alpha_events")
+}
+
+model AlphaRateLimit {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now()) @map("created_at")
+  bucket    String   @unique
+  count     Int      @default(1)
+  expiresAt DateTime @map("expires_at")
+
+  @@index([expiresAt])
+  @@map("alpha_rate_limits")
+}
+
+model ListenerProfile {
+  userId String @id @map("user_id")
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  bio String
+  photo String?
+  genres String[]
+  links String[]
+  artists String[]
+  @@map("listener_profiles")
 }

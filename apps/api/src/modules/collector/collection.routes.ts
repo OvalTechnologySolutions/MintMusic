@@ -1,26 +1,17 @@
 import { Router } from 'express';
-import type {
-  PlaybackTokenRequest,
-  RecordPlayRequest,
-} from '@mintmusic/shared';
-import { isDrmConfigured } from '../../config/env.js';
+import type { Prisma } from '@prisma/client';
 import { getPrisma } from '../../lib/prisma.js';
-import {
-  createPlaybackToken,
-  hashToken,
-  newSessionId,
-} from '../../lib/playback-token.js';
-import { buildDrmPlaybackUrls } from '../../lib/drm/playback.js';
-import { getPublicStreamUrl } from '../../lib/storage/s3.js';
 import { asyncHandler, ensureDatabase } from '../../middleware/async-handler.js';
 import type { AuthedRequest } from '../../middleware/internal-auth.js';
 import { requireInternalUser } from '../../middleware/internal-auth.js';
-import { ForbiddenError, NotFoundError } from '../../lib/errors.js';
+import { requireAlphaIfSandbox } from '../../middleware/alpha.js';
+import { startPlayback, recordPlay } from './playback.routes.js';
 import { routeParam } from '../../lib/route-param.js';
+import { NotFoundError } from '../../lib/errors.js';
 
 export const collectionRouter = Router();
 
-collectionRouter.use(requireInternalUser, ensureDatabase);
+collectionRouter.use(requireInternalUser, ensureDatabase, requireAlphaIfSandbox);
 
 /** GET /v1/collection — owned digital assets */
 collectionRouter.get(
@@ -33,7 +24,7 @@ collectionRouter.get(
       include: {
         release: {
           include: {
-            creator: { select: { name: true } },
+            creator: { select: { name: true, creatorProfile: { select: { displayName: true } } } },
             tracks: { orderBy: { trackNumber: 'asc' } },
           },
         },
@@ -46,7 +37,10 @@ collectionRouter.get(
         title: p.release.title,
         type: p.release.type,
         coverUrl: p.release.coverUrl,
-        creatorName: p.release.creator.name,
+        videoUrl: p.release.videoUrl, youtubeUrl: p.release.youtubeUrl, spotifyUrl: p.release.spotifyUrl,
+        soundcloudUrl: p.release.soundcloudUrl, appleMusicUrl: p.release.appleMusicUrl,
+        priceCents: p.release.priceCents,
+        creatorName: p.release.creator.creatorProfile?.displayName ?? p.release.creator.name,
         purchasedAt: p.purchasedAt.toISOString(),
         tracks:
           p.release.tracks.length > 0
@@ -61,128 +55,55 @@ collectionRouter.get(
   })
 );
 
-/** POST /v1/collection/playback-token — DRM or fallback stream URL */
-collectionRouter.post(
-  '/playback-token',
-  asyncHandler(async (req: AuthedRequest, res) => {
-    const body = req.body as PlaybackTokenRequest;
-    const db = await getPrisma();
+const availableHook = {
+  published: true,
+  creator: { creatorStatus: 'approved' },
+  OR: [
+    { mediaAsset: { hookStatus: 'ready', privateProof: false } },
+    { hookTrack: { mediaAsset: { hookStatus: 'ready', privateProof: false } } },
+  ],
+} satisfies Prisma.ReleaseWhereInput;
 
-    const owned = await db.purchase.findUnique({
-      where: {
-        collectorId_releaseId: {
-          collectorId: req.userId!,
-          releaseId: body.releaseId,
-        },
-      },
-      include: {
-        release: {
-          include: {
-            mediaAsset: true,
-            tracks: { include: { mediaAsset: true } },
-          },
-        },
-      },
-    });
-    if (!owned) throw new ForbiddenError('You do not own this release');
+collectionRouter.get('/hooks', async (req: AuthedRequest, res) => {
+  const db = await getPrisma();
+  const saved = await db.savedHook.findMany({
+    where: { userId: req.userId!, release: availableHook },
+    orderBy: { savedAt: 'desc' },
+    include: { release: { include: {
+      hookTrack: { select: { title: true } },
+      creator: { select: { name: true, creatorProfile: { select: { displayName: true } } } },
+    } } },
+  });
+  res.json({ items: saved.map(({ release, savedAt }) => ({
+    releaseId: release.id, trackId: release.hookTrackId, type: 'hook',
+    title: release.hookTrack?.title ?? release.title, coverUrl: release.coverUrl,
+    videoUrl: release.videoUrl, youtubeUrl: release.youtubeUrl, spotifyUrl: release.spotifyUrl,
+    soundcloudUrl: release.soundcloudUrl, appleMusicUrl: release.appleMusicUrl,
+    creatorName: release.creator.creatorProfile?.displayName ?? release.creator.name,
+    priceCents: release.priceCents, savedAt,
+  })) });
+});
 
-    let mediaAsset = owned.release.mediaAsset;
-    if (body.trackId) {
-      const track = owned.release.tracks.find((t) => t.id === body.trackId);
-      if (!track) throw new NotFoundError('Track not found on this release');
-      mediaAsset = track.mediaAsset;
-    }
+collectionRouter.put('/hooks/:id', async (req: AuthedRequest, res) => {
+  const db = await getPrisma();
+  const releaseId = routeParam(req.params.id);
+  const userId = req.userId!;
+  const release = await db.release.findFirst({ where: { id: releaseId, ...availableHook }, select: { id: true } });
+  if (!release) throw new NotFoundError('Hook unavailable');
+  await db.savedHook.upsert({
+    where: { userId_releaseId: { userId, releaseId } }, update: {}, create: { userId, releaseId },
+  });
+  res.json({ saved: true });
+});
 
-    if (!mediaAsset) {
-      throw new NotFoundError('No playable media for this release');
-    }
+collectionRouter.delete('/hooks/:id', async (req: AuthedRequest, res) => {
+  const db = await getPrisma();
+  await db.savedHook.deleteMany({ where: { userId: req.userId!, releaseId: routeParam(req.params.id) } });
+  res.json({ saved: false });
+});
 
-    const sessionId = newSessionId();
-    const drmSystem = body.drmSystem ?? 'widevine';
-    const { token, expiresAt } = createPlaybackToken(
-      req.userId!,
-      body.releaseId,
-      sessionId,
-      { trackId: body.trackId, drmSystem }
-    );
-
-    await db.playbackSession.create({
-      data: {
-        userId: req.userId!,
-        releaseId: body.releaseId,
-        trackId: body.trackId,
-        drmSystem,
-        tokenHash: hashToken(token),
-        expiresAt,
-        deviceHint: body.deviceHint,
-      },
-    });
-
-    const useDrm =
-      isDrmConfigured() &&
-      mediaAsset.drmStatus === 'ready' &&
-      (mediaAsset.widevineReady || mediaAsset.fairplayReady);
-
-    if (useDrm) {
-      const drm = buildDrmPlaybackUrls(
-        {
-          contentKeyId: mediaAsset.contentKeyId,
-          hlsManifestKey: mediaAsset.hlsManifestKey,
-          dashManifestKey: mediaAsset.dashManifestKey,
-          widevineReady: mediaAsset.widevineReady,
-          fairplayReady: mediaAsset.fairplayReady,
-          mimeType: mediaAsset.mimeType,
-        },
-        mediaAsset.id,
-        token,
-        drmSystem
-      );
-      res.json({
-        sessionId,
-        streamUrl: drm.manifestUrl,
-        expiresAt: expiresAt.toISOString(),
-        mimeType: drm.mimeType,
-        drm: {
-          system: drm.drmSystem,
-          manifestUrl: drm.manifestUrl,
-          licenseUrl: drm.licenseUrl,
-          contentId: drm.contentId,
-          fairplayCertificateUrl: drm.fairplayCertificateUrl,
-        },
-      });
-      return;
-    }
-
-    const streamUrl = `${getPublicStreamUrl(mediaAsset.storageKey)}?token=${token}`;
-    res.json({
-      sessionId,
-      streamUrl,
-      expiresAt: expiresAt.toISOString(),
-      mimeType: mediaAsset.mimeType,
-    });
-  })
-);
-
-/** POST /v1/collection/plays — record listen for analytics */
-collectionRouter.post(
-  '/plays',
-  asyncHandler(async (req: AuthedRequest, res) => {
-    const body = req.body as RecordPlayRequest;
-    const db = await getPrisma();
-
-    await db.playEvent.create({
-      data: {
-        userId: req.userId!,
-        releaseId: body.releaseId,
-        source: body.source,
-        listenedMs: body.listenedMs,
-        deviceType: body.deviceType,
-      },
-    });
-
-    res.status(201).json({ recorded: true });
-  })
-);
+collectionRouter.post('/playback-token', startPlayback);
+collectionRouter.post('/plays', recordPlay);
 
 /** GET /v1/collection/check/:releaseId */
 collectionRouter.get(

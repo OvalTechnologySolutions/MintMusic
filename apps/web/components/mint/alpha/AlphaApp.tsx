@@ -1,0 +1,140 @@
+'use client';
+
+import { useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
+import { License } from './License';
+import { signOut, useSession } from 'next-auth/react';
+import { formatUsdMicros, type AlphaContext, type CollectionItem, type User, type WalletDto } from '@mintmusic/shared';
+import { ArtistAccess, MerchDrop, SongDrop } from './Studio';
+import { MintMusicLogo } from '../brand/MintMusicLogo';
+import { CrateBackground } from '../layout/CrateBackground';
+import { MintPlayer } from './Discovery';
+import { Discover } from './Discover';
+import { ProfileButton } from './Profile';
+import { Landing } from './Landing';
+import { usePlayer } from './Player';
+import { Artist, Account, Library, Market } from './Views';
+import { api, ApiFailure, price, useData, type Order } from './client';
+import './alpha.css';
+
+type Context = AlphaContext & { fixture: boolean; entered: boolean; returning: boolean };
+const collectorTabs = ['Mint Player', 'Discover', 'Collection', 'Market', 'Account'] as const;
+const artistTabs = ['Artist studio', 'Drop music', 'Merch & physical', 'Account'] as const;
+type Tab = typeof collectorTabs[number] | typeof artistTabs[number];
+
+export function AlphaApp() {
+  const { data, status } = useSession();
+  const user = data?.user?.id ?? status;
+  const identity = useData<Context>('alpha/me', user);
+  const [message, setMessage] = useState('');
+  const context = identity.data;
+  const unauthorized = identity.error instanceof ApiFailure && identity.error.status === 401;
+  if (unauthorized || (context?.fixture && !context.entered)) {
+    return <Landing demo={!!context?.fixture} returning={context?.returning} refresh={identity.retry} />;
+  }
+  if (context?.member) return <Workspace key={user + context.activeRole} context={context} reload={identity.retry} />;
+  return <main className="alpha mint-landing"><div><MintMusicLogo size={48} /><h1>hear it fresh</h1>
+    {identity.error ? <button onClick={identity.retry}>Connection failed · Retry</button> :
+      context ? <form onSubmit={async event => {
+        event.preventDefault();
+        try { await api('alpha/redeem', { code: new FormData(event.currentTarget).get('code') }); identity.retry(); }
+        catch (error) { setMessage((error as Error).message); }
+      }}><label>Invitation code<input name="code" required autoComplete="off" /></label><button className="primary">Join alpha</button>
+      <button type="button" onClick={() => signOut()}>Sign out</button></form> : <p>Connecting…</p>}
+    <p role="alert">{message}</p></div></main>;
+}
+
+function Workspace({ context, reload }: { context: Context; reload: () => void }) {
+  const params = useSearchParams();
+  const [license, setLicense] = useState(params.get('license'));
+  const profile = useData<{ user: User }>('alpha/profile');
+  const approved = profile.data?.user.creatorStatus === 'approved';
+  const [artistMode, setArtistMode] = useState(false);
+  const artist = approved && artistMode;
+  const tabs = artist ? artistTabs : collectorTabs;
+  const [tab, setTab] = useState<Tab>('Mint Player');
+  function switchView() {
+    setArtistMode(!artist);
+    setTab(artist ? 'Mint Player' : 'Artist studio');
+    setLicense(null);
+    setNotice('');
+  }
+  const [revision, setRevision] = useState(0);
+  const [order, setOrder] = useState<(Order & { key: string }) | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const dialog = useRef<HTMLDialogElement>(null);
+  const player = usePlayer();
+  const wallet = useData<WalletDto>('wallet', revision);
+  const collection = useData<{ items: CollectionItem[] }>('collection', revision);
+  const owned = new Set(collection.data?.items.map(item => item.releaseId));
+  const checkout = (details: Order) => {
+    setError('');
+    setNotice('');
+    setOrder({ ...details, key: crypto.randomUUID() });
+    dialog.current?.showModal();
+  };
+  const spending = BigInt(wallet.data?.spendingMicros ?? '0');
+  const remaining = spending - BigInt(order?.cents ?? 0) * 10000n;
+  useEffect(() => {
+    const offline = () => setNotice('Offline. Reconnect and retry your last action.');
+    const online = () => { setNotice('Back online.'); setRevision(value => value + 1); };
+    window.addEventListener('offline', offline);
+    window.addEventListener('online', online);
+    return () => { window.removeEventListener('offline', offline); window.removeEventListener('online', online); };
+  }, []);
+  async function confirm() {
+    if (!order || busy) return;
+    setBusy(true);
+    try {
+      const result = await api<{ edition?: { serialNumber: number; supply: number }; license?: { licenseCode: string } }>(
+        order.path, order.body, { method: order.method ?? 'POST', headers: { 'Idempotency-Key': order.key } });
+      dialog.current?.close();
+      if (result.license) setLicense(null);
+      setNotice(result.edition ? 'Collected edition #' + result.edition.serialNumber + ' / ' + result.edition.supply :
+        result.license ? 'License issued. Download your receipt in Collection.' : order.title + ' · Confirmed');
+      setRevision(value => value + 1);
+    } catch (reason) { setError((reason as Error).message); }
+    finally { setBusy(false); }
+  }
+  return <div className="alpha"><CrateBackground />
+    <header><MintMusicLogo size={32} /><small>{context.sandbox ? 'Alpha sandbox' : 'Alpha'} · {context.fixture ? 'Demo account' : context.cohort}</small>
+      <div className="mint-account"><ProfileButton user={profile.data?.user} revision={revision} />
+      <button onClick={() => setTab('Account')}>{wallet.data ? formatUsdMicros(wallet.data.spendingMicros) : 'Wallet'} ↗</button></div></header>
+    {approved && <div className="alpha-mode"><small>{artist ? 'Artist' : 'Collector'} view</small>
+      <button onClick={switchView}>Switch to {artist ? 'collector' : 'artist'} view</button></div>}
+    <nav aria-label="Main">{tabs.map(name => <button key={name} aria-current={tab === name ? 'page' : undefined}
+      onClick={() => { setTab(name); setNotice(''); }}>{name}</button>)}</nav>
+    {context.fixture && <p className="alpha-demo">Demo accounts · Generated audio · Test funds only</p>}
+    {notice && <p role="status" className="alpha-notice">{notice}</p>}
+    {wallet.error && <button onClick={wallet.retry}>Wallet unavailable · Retry</button>}
+    {collection.error && <button onClick={collection.retry}>Collection unavailable · Retry</button>}
+    <main>
+      {license && <License key={license} releaseId={license} checkout={checkout} close={() => setLicense(null)} />}
+      {tab === 'Discover' && <Discover {...{ player, revision }} />}
+      {tab === 'Mint Player' && <MintPlayer license={setLicense} {...{ player, checkout, owned, revision }} />}
+      {tab === 'Collection' && <Library {...{ player, checkout, revision }} items={collection.data?.items} />}
+      {tab === 'Market' && <Market {...{ checkout, revision }} />}
+      {artist && tab === 'Artist studio' && <Artist fixture={context.fixture} revision={revision} />}
+      {artist && tab === 'Drop music' && <SongDrop fixture={context.fixture} />}
+      {artist && tab === 'Merch & physical' && <MerchDrop />}
+      {tab === 'Account' && <>
+        <Account {...{ context, reload, checkout, revision }} wallet={wallet.data} />
+        {profile.error && <button onClick={profile.retry}>Account unavailable · Retry</button>}
+        {profile.data && <ArtistAccess user={profile.data.user} fixture={context.fixture} refresh={profile.retry} />}
+      </>}
+    </main>
+    {player.player}
+    <dialog ref={dialog} aria-labelledby="confirm-title" onCancel={event => { if (busy) event.preventDefault(); }} onClose={() => setOrder(null)}>
+      {order && <><small>{context.sandbox ? 'Alpha sandbox · No real charge' : 'Review transaction'}</small>
+        <h2 id="confirm-title">{order.title}</h2><p>{order.details}</p>
+        {order.cents !== 0 && <><strong>{order.cents < 0 ? 'Add ' : 'Total '}{price(Math.abs(order.cents))}</strong>
+          <p>Balance after: {formatUsdMicros(remaining.toString())}</p></>}
+        {remaining < 0n && <p>Insufficient funds. Add funds in Account.</p>}
+        {error && <p role="alert">{error}</p>}
+        <div className="alpha-row"><button disabled={busy} onClick={() => dialog.current?.close()}>Back</button>
+          <button className="primary" disabled={!wallet.data || busy || remaining < 0n} onClick={confirm}>{busy ? 'Processing…' : 'Confirm'}</button></div></>}
+    </dialog>
+  </div>;
+}

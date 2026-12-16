@@ -1,12 +1,12 @@
 import type { RequestHandler } from 'express';
 import { isDatabaseConfigured } from '../config/env.js';
-import { ServiceUnavailableError } from '../lib/errors.js';
+import { AppError } from '../lib/errors.js';
 
 export const ensureDatabase: RequestHandler = (_req, _res, next) => {
   if (!isDatabaseConfigured()) {
     next(
-      new ServiceUnavailableError(
-        'Database not configured. Set DATABASE_URL and run prisma migrate.'
+      new AppError(
+        'Database not configured. Set DATABASE_URL and run prisma migrate.', 503, 'DATABASE_UNAVAILABLE'
       )
     );
     return;

@@ -1,0 +1,128 @@
+'use client';
+
+import { useRef, useState } from 'react';
+import { CoverArt } from '../player/CoverArt';
+import { ReleaseExtras } from './ReleaseExtras';
+import type { CollectionItem, EditionDto, EditionTier, SavedHook } from '@mintmusic/shared';
+import { VinylRecord } from '../player/VinylRecord';
+import { price } from './client';
+import type { Player, QueueTrack } from './Player';
+
+export type OwnedEdition = EditionDto & {
+  title: string;
+  perks: string[];
+  first100: boolean;
+  priceCents: number;
+  tier: EditionTier;
+};
+
+export function MarketRecord({ tier, responsive = false }: { tier: EditionTier; responsive?: boolean }) {
+  return <div className="alpha-vinyl" aria-hidden="true">
+    <VinylRecord size={86} style={responsive ? { width: '100%', height: '100%' } : undefined} artwork={tier === 'core'
+      ? { from: '#f8e1a7', to: '#c9a55c' }
+      : { from: '#baffdb', to: '#7fc7a5' }} />
+  </div>;
+}
+
+type Recording = CollectionItem | SavedHook;
+type Collectible = Recording | OwnedEdition;
+const layouts = ['Grid', 'Gallery', 'List'] as const;
+
+function tracksFor(item: Recording): QueueTrack[] {
+  const base = { releaseId: item.releaseId, artist: item.creatorName, coverUrl: item.coverUrl };
+  if (item.tracks?.length) {
+    return item.tracks.map(track => ({ ...base, title: track.title, trackId: track.id, kind: 'full' }));
+  }
+  return [{ ...base, title: item.title, trackId: item.trackId, kind: item.type === 'hook' ? 'hook' : 'full' }];
+}
+
+export function Collection({ items, player, inspect, remove }: {
+  items: Collectible[];
+  player: Player;
+  inspect: (edition: OwnedEdition) => void;
+  remove: (hook: SavedHook) => void;
+}) {
+  const [layout, setLayout] = useState<typeof layouts[number]>('Grid');
+  const [album, setAlbum] = useState<Recording>();
+  const tracklist = useRef<HTMLDialogElement>(null);
+  const shelf = useRef<HTMLDivElement>(null);
+  const queue = items.flatMap(item => 'seriesId' in item ? [] : tracksFor(item));
+  function scroll(direction: number) {
+    const row = shelf.current;
+    if (row && row.children.length > 1) {
+      const step = row.children[1].getBoundingClientRect().left - row.children[0].getBoundingClientRect().left;
+      row.scrollBy({ left: direction * step });
+    }
+  }
+  return <>
+    <div className="collection-heading">
+      <h1>Collection</h1>
+      <div className="collection-layout" role="group" aria-label="Collection view">
+        {layouts.map(name => <button key={name} aria-pressed={layout === name} onClick={() => setLayout(name)}>{name}</button>)}
+      </div>
+    </div>
+    <div className="collection-tools">
+      <small>{items.length} {items.length === 1 ? 'collectible' : 'collectibles'}</small>
+      {queue.length > 0 && <button onClick={() => player.playQueue(queue, 0)}>▶ Play all</button>}
+      {layout === 'Gallery' && items.length > 1 && <>
+        <button aria-label="Previous artwork" onClick={() => scroll(-1)}>←</button>
+        <button aria-label="Next artwork" onClick={() => scroll(1)}>→</button>
+      </>}
+    </div>
+    {!items.length && <p>Swipe right on a record in Discover to save your first hook.</p>}
+    <div className={'collection-shelf shelf-' + layout} key={layout} ref={shelf}>
+      {items.map(item => {
+        const edition = 'seriesId' in item;
+        const hasTracks = !edition && !!item.tracks?.length;
+        const kind = edition ? 'Item' : item.type === 'hook' ? 'Hook' : item.type === 'ep' ? 'EP' : 'Album';
+        const title = edition ? item.title : item.title.replace(item.creatorName + ' — ', '');
+        const start = edition ? -1 : queue.findIndex(track =>
+          track.releaseId === item.releaseId && track.kind === (item.type === 'hook' ? 'hook' : 'full'));
+        const current = !edition && item.releaseId === player.session?.releaseId && queue[start]?.kind === player.session.kind;
+        return <div className="collection-piece" key={edition ? item.id : kind + item.releaseId}>
+          <button className="collection-tile" aria-label={(edition ? 'Inspect ' : hasTracks ? 'Open tracklist for ' : 'Play ') + title}
+            aria-haspopup={edition || hasTracks ? 'dialog' : undefined}
+            onClick={() => {
+              if (edition) inspect(item);
+              else if (hasTracks) {
+                setAlbum(item);
+                tracklist.current?.showModal();
+              } else player.playQueue(queue, start);
+            }}>
+            <span className="collection-art">
+              {edition ? <MarketRecord tier={item.tier} responsive /> : <CoverArt releaseId={item.releaseId} coverUrl={item.coverUrl} />}
+              {edition && <span className="collection-serial">#{item.serialNumber} / {item.supply}</span>}
+              {!edition && <span className="collection-play">{current && player.playing ? 'Playing' : hasTracks ? item.tracks!.length + ' tracks' : '▶'}</span>}
+            </span>
+            <span className="collection-caption">
+              <span className="collection-meta"><small>{kind}</small>{price(item.priceCents)}</span>
+              <strong>{title}</strong>
+              {edition ? layout === 'List' && <span>#{item.serialNumber} / {item.supply}</span> : <span>{item.creatorName}</span>}
+            </span>
+          </button>
+          {!edition && !hasTracks && <ReleaseExtras media={item} stop={player.stop} />}
+          {'savedAt' in item && <details><summary>Hook options</summary>
+            <button onClick={() => remove(item)}>Remove saved hook</button>
+          </details>}
+        </div>;
+      })}
+    </div>
+    <dialog className="album-tracklist" ref={tracklist} aria-labelledby="album-title" onClose={() => setAlbum(undefined)}>
+      <button onClick={() => tracklist.current?.close()}>Close</button>
+      {album && <>
+        <h2 id="album-title">{album.title}</h2>
+        <p>{album.creatorName} · {album.tracks?.length} tracks</p>
+        <button className="primary" onClick={() => player.playQueue(tracksFor(album), 0)}>Play {album.type === 'ep' ? 'EP' : 'album'}</button>
+        {album.tracks?.map((track, index) => {
+          const current = player.session?.releaseId === album.releaseId && player.session.trackId === track.id;
+          return <button key={track.id} className="collection-track" aria-current={current ? 'true' : undefined}
+            onClick={() => player.playQueue(tracksFor(album), index)}>
+            {track.trackNumber}. {track.title} {current && player.playing ? ' · Playing' : ''}
+          </button>;
+        })}
+        <ReleaseExtras media={album} stop={player.stop} />
+        {player.session?.releaseId === album.releaseId && !player.playing && <p>Close the tracklist to access player controls.</p>}
+      </>}
+    </dialog>
+  </>;
+}

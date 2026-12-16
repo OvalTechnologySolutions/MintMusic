@@ -1,39 +1,20 @@
 import type { Metadata, Viewport } from "next";
-import { IBM_Plex_Mono, Manrope, Urbanist, Work_Sans } from "next/font/google";
+import { Inter, Outfit } from "next/font/google";
 import "./globals.css";
 import { Providers } from "../providers";
 import NativeAppBridge from "./components/NativeAppBridge";
 
-const urbanist = Urbanist({
-  variable: "--font-urbanist",
-  subsets: ["latin"],
-});
-
-const workSans = Work_Sans({
-  variable: "--font-work-sans",
-  subsets: ["latin"],
-});
-
-const plexMono = IBM_Plex_Mono({
-  variable: "--font-plex-mono",
-  subsets: ["latin"],
-  weight: ["400", "500"],
-});
-
-const manrope = Manrope({
-  variable: "--font-manrope",
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700", "800"],
-});
+const outfit = Outfit({ variable: '--font-outfit', subsets: ['latin'], weight: ['300', '600'] });
+const inter = Inter({ variable: '--font-inter', subsets: ['latin'] });
 
 export const metadata: Metadata = {
-  applicationName: 'MintMusic',
+  applicationName: 'mintmusic',
   title: {
-    default: 'MintMusic — hear it fresh.',
-    template: '%s | MintMusic',
+    default: 'mintmusic — fresh pressings, every day.',
+    template: '%s | mintmusic',
   },
   description:
-    'Discover music as spinning vinyl. Swipe left to skip, swipe right to collect.',
+    'Explore local scenes, hear 15-second hooks and collect exclusive recordings.',
   metadataBase: new URL(process.env.NEXT_PUBLIC_APP_URL ?? 'https://mintmusic.ai'),
   manifest: '/manifest.webmanifest',
   icons: {
@@ -45,14 +26,14 @@ export const metadata: Metadata = {
   },
   appleWebApp: {
     capable: true,
-    title: 'MintMusic',
+    title: 'mintmusic',
     statusBarStyle: 'black-translucent',
   },
   formatDetection: {
     telephone: false,
   },
   openGraph: {
-    siteName: 'MintMusic',
+    siteName: 'mintmusic',
     type: 'website',
   },
 };
@@ -74,7 +55,7 @@ export default function RootLayout({
   return (
     <html lang="en">
       <body
-        className={`${urbanist.variable} ${workSans.variable} ${plexMono.variable} ${manrope.variable} antialiased`}
+        className={`${outfit.variable} ${inter.variable} antialiased`}
       >
         <Providers>
           <NativeAppBridge />

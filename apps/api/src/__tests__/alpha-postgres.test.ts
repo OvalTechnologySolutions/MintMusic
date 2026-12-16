@@ -1,0 +1,316 @@
+import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { PrismaClient } from '@prisma/client';
+import request from 'supertest';
+import type { Express } from 'express';
+
+const database = process.env.DATABASE_URL;
+const schema = `test_alpha_${randomUUID().replaceAll('-', '')}`;
+const api = fileURLToPath(new URL('../..', import.meta.url));
+const secret = randomUUID();
+const reviewer = 'alpha-reviewer';
+const artist = 'artist-lagos-alte';
+const buyer = 'alpha-buyer';
+const seller = 'alpha-seller';
+const headers = (userId = buyer) => ({ 'X-Internal-Secret': secret, 'X-User-Id': userId });
+let app: Express;
+let db: PrismaClient;
+let disconnect: () => Promise<void>;
+const purchase = (path: string, body: object = {}, userId = buyer, key: string = randomUUID()) =>
+  request(app).post(`/v1/${path}`).set(headers(userId)).set('Idempotency-Key', key).send(body);
+const get = (path: string, userId = buyer) => request(app).get(`/v1/${path}`).set(headers(userId));
+const seed = () => execFileSync(process.execPath, ['../../node_modules/tsx/dist/cli.mjs', 'prisma/seed-alpha.ts'], { cwd: api });
+
+describe.runIf(Boolean(database))('isolated alpha database', () => {
+  it('keeps listener profiles private and limits links and favorites', async () => {
+    const data = { bio: 'New listener', artists: ['Indigo Garden'], genres: ['alte'], links: ['https://example.org/me'], photo: null };
+    const save = (body: object) => request(app).put('/v1/alpha/profile').set(headers()).send(body);
+    await save(data).expect(200);
+    expect((await get('alpha/profile')).body.profile).toMatchObject(data);
+    expect((await get('alpha/profile', artist)).body.profile).toBeNull();
+    await save({ ...data, artists: Array(6).fill('artist') }).expect(400);
+    await save({ ...data, links: ['javascript:invalid'] }).expect(400);
+  });
+
+  it('lists album tracks with account-specific access', async () => {
+    for (const user of [buyer, seller]) {
+      const catalog = (await get('discover?limit=50', user)).body.items;
+      const album = catalog.find((row: { releaseId: string }) => row.releaseId === 'lagos-alte-album');
+      expect(album.tracks[2]).toMatchObject({ title: 'Low Tide', kind: user === buyer ? 'full' : null });
+    }
+  });
+
+  it.each(['album', 'ep'])('publishes an ordered %s with a selected Discover preview', async type => {
+    const tracks = [2, 1].map(trackNumber => ({
+      trackNumber, title: 'Song ' + trackNumber, mediaAssetId: 'audio-lagos-alte-' + trackNumber,
+    }));
+    const data = { title: 'First pressing', type, tracks, hookTrackNumber: 2, priceCents: 0,
+      streamPolicy: 'public_full', coverUrl: 'https://example.org/cover.jpg' };
+    await purchase('catalog/releases', { ...data, hookTrackNumber: 3 }, artist).expect(400);
+    await purchase('catalog/releases', { ...data, tracks: [tracks[0], tracks[0]] }, artist).expect(400);
+    const { body: { release } } = await purchase('catalog/releases', data, artist).expect(201);
+    expect(release.tracks.map((track: { title: string }) => track.title)).toEqual(['Song 1', 'Song 2']);
+    expect(release.hookTrackId).toBe(release.tracks[1].id);
+    const path = '/v1/catalog/releases/' + release.id;
+    await request(app).put(path + '/rights').set(headers(artist)).send({
+      attested: true, termsVersion: 'alpha-1', splits: [{ beneficiaryId: artist, shareBps: 10000 }],
+    }).expect(200);
+    await request(app).patch(path + '/publish').set(headers(artist)).send({}).expect(200);
+    const hooks = (await get('hooks')).body.items;
+    const hook = hooks.find((item: { releaseId: string }) => item.releaseId === release.id);
+    expect(hook).toMatchObject({ releaseType: type, releaseTitle: data.title, title: 'Song 2', coverUrl: data.coverUrl });
+    expect(hook.tracks).toHaveLength(2);
+    for (const track of hook.tracks) {
+      await purchase('playback/sessions', { releaseId: release.id, trackId: track.id, kind: 'full' }).expect(200);
+    }
+  });
+
+  it('plays each owned album track in order and rejects unrelated track IDs', async () => {
+    const album = (await get('collection')).body.items.find((item: { type: string }) => item.type === 'album');
+    expect(album.tracks.map((track: { trackNumber: number }) => track.trackNumber)).toEqual([1, 2, 3]);
+    for (const track of album.tracks) {
+      const result = await purchase('playback/sessions', { releaseId: album.releaseId, trackId: track.id }).expect(200);
+      const url = new URL(result.body.streamUrl);
+      await request(app).get(url.pathname + url.search).set('Range', 'bytes=0-43').expect(206);
+    }
+    await purchase('playback/sessions', { releaseId: album.releaseId, trackId: 'wrong' }).expect(404);
+    await purchase('playback/sessions', { releaseId: album.releaseId, trackId: album.tracks[0].id }, seller).expect(403);
+  });
+
+  it('restricts release media to its creator and validates provider URLs', async () => {
+    const song = { title: 'Test single', type: 'single', priceCents: 0, mediaAssetId: 'audio-lagos-alte-1',
+      youtubeUrl: 'https://youtu.be/12345678901', spotifyUrl: 'https://open.spotify.com/track/123',
+      appleMusicUrl: 'https://music.apple.com/us/album/123', soundcloudUrl: 'https://soundcloud.com/artist/song' };
+    await purchase('catalog/releases', { ...song, spotifyUrl: 'https://open.spotify.com.invalid/track' }, artist).expect(400);
+    const { body } = await purchase('catalog/releases', song, artist).expect(201);
+    expect(body.release).toMatchObject(song);
+    const path = '/v1/catalog/releases/' + body.release.id + '/assets/cover';
+    await request(app).put(path).set(headers(buyer)).type('image/png').send(Buffer.from('bad')).expect(403);
+    await request(app).put(path).set(headers('artist-london-grime')).type('image/png').send(Buffer.from('bad')).expect(404);
+    await request(app).put(path).set(headers(artist)).type('text/plain').send('bad').expect(415);
+  });
+
+  it('keeps hook saves private, repeatable and separate from purchases', async () => {
+    const path = '/v1/collection/hooks/lagos-alte-1';
+    await request(app).put(path).set(headers()).expect(200);
+    await request(app).put(path).set(headers()).expect(200);
+    expect((await get('collection/hooks')).body.items).toEqual([
+      expect.objectContaining({ releaseId: 'lagos-alte-1', type: 'hook', priceCents: 0 }),
+    ]);
+    expect((await get('collection/hooks', seller)).body.items).toEqual([]);
+    expect((await get('collection/check/lagos-alte-1')).body.owned).toBe(false);
+    await request(app).delete(path).set(headers()).expect(200);
+    expect((await get('collection/hooks')).body.items).toEqual([]);
+    await request(app).put('/v1/collection/hooks/lagos-alte-drop').set(headers()).expect(404);
+  });
+  it('publishes physical announcements only for an approved artist’s own release', async () => {
+    const post = { type: 'announcement', body: 'Physical drop · Dawn · Vinyl · $25.00',
+      mediaUrl: 'https://shop.example.com/dawn', releaseId: 'lagos-alte-0' };
+    await purchase('posts', post, buyer).expect(403);
+    await purchase('posts', { ...post, releaseId: 'missing' }, artist).expect(404);
+    await purchase('feed/follow/' + artist, {}, buyer).expect(201);
+    await purchase('posts', post, artist).expect(201);
+    expect((await get('feed')).body.items[0]).toMatchObject(post);
+  });
+  beforeAll(async () => {
+    const target = new URL(database!);
+    if (!/(?:^|[_/])(?:test|sandbox|alpha)(?:_|$)/.test(target.pathname) || /prod/i.test(target.pathname)) throw new Error('Use a disposable test database');
+    target.searchParams.set('schema', schema);
+    for (const [name, value] of Object.entries({ DATABASE_URL: target.toString(), DATABASE_URL_UNPOOLED: target.toString(), ALPHA_SANDBOX_MODE: 'true',
+      ALPHA_SANDBOX_DATABASE: target.pathname.slice(1), NEON_BRANCH: 'test', ALPHA_INVITE_REQUIRED: 'true', ALPHA_REVIEWER_USER_IDS: reviewer,
+      ALPHA_LIVE_PAYMENTS_ENABLED: 'false', INTERNAL_API_SECRET: secret, STRIPE_SECRET_KEY: '', REDIS_URL: '', S3_ACCESS_KEY_ID: '', ALPHA_SEED_INVITE_CODE: '' })) vi.stubEnv(name, value);
+    execFileSync(process.execPath, ['../../node_modules/prisma/build/index.js','migrate','deploy'], { cwd: api });
+    db = new PrismaClient({ datasourceUrl: target.toString() });
+    seed();
+    seed();
+    app = (await import('../app.js')).createApp();
+    disconnect = (await import('../lib/prisma.js')).disconnectPrisma;
+  }, 60000);
+  afterAll(async () => {
+    await disconnect?.();
+    if (db) {
+      await db.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
+      await db.$disconnect();
+    }
+    vi.unstubAllEnvs();
+  });
+
+  it('deploys SQL constraints, seeds once and enforces authentication', async () => {
+    await request(app).get('/v1/ready').expect(200);
+    await request(app).get('/v1/wallet').expect(401);
+    expect((await get('wallet')).body.spendingMicros).toBe('150000000');
+    expect(await db.walletTransaction.count()).toBe(3);
+    await expect(db.walletTransaction.create({ data: { businessKey: 'empty', environment: 'sandbox', metadata: {}, grossMicros: 1n, kind: 'top_up' } })).rejects.toThrow();
+    await expect(db.walletAccount.updateMany({ data: { balanceMicros: 100000n } })).rejects.toThrow();
+    await expect(db.ledgerEntry.deleteMany()).rejects.toThrow();
+  });
+  it('redeems a code once and enforces revocation, grants and sanitized feedback', async () => {
+    const userId = 'newcomer';
+    await db.user.create({ data: { id: userId, name: 'New', email: 'new@example.invalid', provider: 'fixture', providerAccountId: userId } });
+    await get('wallet', userId).expect(403);
+    const invite = await purchase('admin/alpha/invites', { cohort: 'demo', expiresAt: new Date(Date.now() + 60000).toISOString() }, reviewer).expect(201);
+    const redeem = () => purchase('alpha/redeem', { code: invite.body.token }, userId);
+    expect((await Promise.all([redeem(), redeem()])).map(result => result.status).sort()).toEqual([200, 403]);
+    await purchase('alpha/role', { role: 'artist' }, userId).expect(403);
+    await purchase('alpha/role', { role: 'buyer' }, userId).expect(200);
+    const report = await purchase('alpha/feedback', { category: 'bug', message: 'See https://secret.invalid/?token=private and me@example.org' }, userId).expect(201);
+    expect((await db.alphaFeedback.findUniqueOrThrow({ where: { id: report.body.id } })).message).toBe('See [redacted] and [redacted]');
+    await request(app).delete(`/v1/admin/alpha/invites/${invite.body.inviteId}`).set(headers(reviewer)).expect(200);
+    await get('wallet', userId).expect(403);
+  });
+  it('replays twenty simultaneous requests once and rejects key substitution', async () => {
+    const key = randomUUID();
+    const calls = await Promise.all(Array.from({ length: 20 }, () => purchase('wallet/top-ups', { amountCents: 500 }, buyer, key)));
+    expect(calls.map(result => result.status)).toEqual(Array(20).fill(201));
+    expect(new Set(calls.map(result => result.body.transaction.id)).size).toBe(1);
+    await purchase('wallet/top-ups', { amountCents: 1000 }, buyer, key).expect(409);
+    expect((await get('wallet')).body.spendingMicros).toBe('155000000');
+    await request(app).post('/v1/wallet/top-ups').set(headers()).send({ amountCents: 500 }).expect(400);
+    await purchase('wallet/top-ups', { amountCents: 501 }).expect(400);
+  }, 20000);
+  it('filters hooks, range-streams the exact segment, and rejects a substituted master', async () => {
+    const { body } = await request(app).get('/v1/hooks?sceneSlug=lagos-alte&mood=chill&limit=1').expect(200);
+    expect(body.items).toHaveLength(1);
+    expect(body.nextCursor).toBeTruthy();
+    const url = new URL(body.items[0].hookUrl);
+    const path = url.pathname + url.search;
+    await request(app).get(path).set('Range', 'bytes=0-43').expect(206).expect('Content-Range', 'bytes 0-43/480044');
+    await request(app).get(path.replace('/hook?', '/full?')).expect(403);
+    await request(app).get(path).set('Range', 'bytes=480044-').expect(416);
+    await request(app).put('/v1/media/audio-lagos-alte-0/hook').set(headers(artist)).send({ startMs: 0, endMs: 10000 }).expect(400);
+    await request(app).put('/v1/media/audio-lagos-alte-0/hook').set(headers(artist)).send({ startMs: 0, endMs: 15000 }).expect(202);
+    expect((await get('media/audio-lagos-alte-0/status', artist)).body.hookStatus).toBe('ready');
+  });
+  it('records real progress once and only on an owned session', async () => {
+    const releaseId = 'lagos-alte-0';
+    const hook = await purchase('playback/sessions', { releaseId, kind: 'hook' }).expect(200);
+    const full = await purchase('playback/sessions', { releaseId, kind: 'full', parentHookSessionId: hook.body.sessionId }).expect(200);
+    const sessionId = full.body.sessionId;
+    const payload = { sessionId, eventId: randomUUID(), cumulativeMs: 60000 };
+    await purchase('collection/plays', payload, seller).expect(422);
+    const progress = await purchase('collection/plays', payload).expect(201);
+    expect(progress.body.acceptedMs).toBeLessThan(60000);
+    expect((await purchase('collection/plays', payload).expect(200)).body.acceptedMs).toBe(0);
+    expect((await db.playbackSession.findUniqueOrThrow({ where: { id: sessionId } })).parentHookSessionId).toBe(hook.body.sessionId);
+  });
+  it('atomically unlocks one drop and credits precise royalties', async () => {
+    const releaseId = 'lagos-alte-drop';
+    await purchase('playback/sessions', { releaseId, kind: 'full' }).expect(403);
+    const results = await Promise.all([purchase(`drops/${releaseId}/buy`), purchase(`drops/${releaseId}/purchase`)]);
+    expect(results.map(result => result.status).sort()).toEqual([201,409]);
+    const tx = results.find(result => result.status === 201)!.body.transaction;
+    const entries = await db.ledgerEntry.findMany({ where: { transactionId: tx.id }, orderBy: { amountMicros: 'asc' } });
+    expect(entries.map(entry => entry.amountMicros)).toEqual([-250000n,37500n,212500n]);
+    await purchase('collection/playback-token', { releaseId }).expect(200);
+    await purchase('collection/playback-token', { releaseId }, seller).expect(403);
+    expect((await get('analytics/earnings', artist)).body.netMicros).toBe('2612500');
+  });
+  it('freezes the license and restricts receipt access', async () => {
+    const { body } = await purchase('sync/licenses', { releaseId: 'lagos-alte-0', tier: 'creator', licenseeName: 'Alpha', projectName: 'Test',
+      intendedUse: 'Podcast', acceptedTermsVersion: 'alpha-1' }).expect(201);
+    expect(body.transaction.grossMicros).toBe('35000000');
+    await db.release.update({ where: { id: 'lagos-alte-0' }, data: { title: 'Changed title' } });
+    const receipt = await request(app).get(body.license.receiptPath).set(headers()).expect(200).expect('Content-Type', /pdf/);
+    expect(receipt.body.toString()).toContain('DEMO - NO LICENSE GRANTED');
+    expect(receipt.body.toString()).not.toContain('Changed title');
+    await request(app).get(body.license.receiptPath).set(headers(seller)).expect(404);
+  });
+  it('serializes competing secondary purchases and enforces cooldown', async () => {
+    const rival = 'demo-fan-0';
+    await purchase('wallet/top-ups', { amountCents: 500 }, rival).expect(201);
+    const buy = (userId: string) => purchase('listings/alpha-listing/buy', { expectedPriceCents: 500 }, userId);
+    await buy(seller).expect(403);
+    const results = await Promise.all([buy(buyer), buy(rival)]);
+    expect(results.map(result => result.status).sort()).toEqual([201,409]);
+    const transfer = await db.collectorTransfer.findUniqueOrThrow({ where: { listingId: 'alpha-listing' } });
+    expect([transfer.sellerMicros, transfer.artistMicros, transfer.platformMicros]).toEqual([4250000n,500000n,250000n]);
+    await purchase(`editions/${transfer.editionId}/listings`, { priceCents: 550 }, transfer.toUserId).expect(429);
+    await purchase('series/alpha-discovery/buy', { expectedPriceCents: 301 }).expect(409);
+    const primary = await purchase('series/alpha-discovery/buy', { expectedPriceCents: 300 }).expect(201);
+    expect(primary.body.edition.serialNumber).toBe(2);
+    expect(primary.body.edition.supply).toBe(250);
+    await purchase('series/alpha-discovery/buy', { expectedPriceCents: 300 }).expect(409);
+  });
+  it('prevents overdraft when concurrent purchases exhaust a single balance', async () => {
+    const userId = 'demo-fan-1';
+    await purchase('wallet/top-ups', { amountCents: 1000 }, userId).expect(201);
+    const results = await Promise.all([purchase('series/alpha-core/buy', { expectedPriceCents: 999 }, userId), purchase('supporter/subscribe', {}, userId)]);
+    expect(results.map(result => result.status).sort()).toEqual([201,402]);
+    expect(['10000','4010000']).toContain((await get('wallet', userId)).body.spendingMicros);
+  });
+  it('delivers anonymized city metrics, private booking leads and reviewer-only verification', async () => {
+    const epk = await request(app).get('/v1/epks/lagos-alte').expect(200);
+    expect(epk.body.metrics.cities).toEqual([{ city: 'Lagos', countryCode: 'NG', listeners: 5 }]);
+    const inquiry = await request(app).post('/v1/epks/lagos-alte/inquiries').send({ email: 'booking@example.org', contactName: 'Venue', message: 'Book show' }).expect(201);
+    expect(inquiry.body.email).toBeUndefined();
+    expect((await get('bookings', artist)).body.items[0].id).toBe(inquiry.body.id);
+    await get('bookings', buyer).expect(403);
+    const review = (userId: string, decision: string) => request(app).patch('/v1/admin/verifications/demo-pending').set(headers(userId)).send({ decision, reason: 'Test' });
+    await review('alpha-pending', 'approved').expect(403);
+    await review(reviewer, 'approved').expect(200);
+    await review(reviewer, 'revoked').expect(200);
+  });
+  it('settles only each subscriber’s plays, refunds empty pools and never distributes twice', async () => {
+    for (const [index, userId] of [buyer, seller, 'demo-fan-2'].entries()) {
+      if (index === 2) await purchase('wallet/top-ups', { amountCents: 1000 }, userId).expect(201);
+      const { body } = await purchase('supporter/subscribe', {}, userId).expect(201);
+      expect(body.pool.poolMicros).toBe('4193000');
+      const plays = index === 0 ? ['lagos-alte-1', 'austin-indie-0'] : index === 1 ? ['london-garage-1'] : [];
+      for (const [position, releaseId] of plays.entries()) {
+        const session = await purchase('playback/sessions', { releaseId, kind: 'full' }, userId).expect(200);
+        await db.playEvent.create({ data: { userId, releaseId, sessionId: session.body.sessionId, source: 'discovery', eligibleMs: position === 0 ? 3000 : 1000, listenedMs: position === 0 ? 3000 : 1000 } });
+      }
+      const poolId = body.pool.id;
+      const settle = () => purchase('admin/supporter/settle', { poolId }, reviewer);
+      await settle().expect(409);
+      await db.monthlyPayoutPool.update({ where: { id: poolId }, data: { periodEnd: new Date() } });
+      const result = await settle().expect(200);
+      expect(result.body.pool.status).toBe(plays.length ? 'settled' : 'refunded');
+      expect(result.body.allocations.map((row: { releaseId: string }) => row.releaseId).sort()).toEqual([...plays].sort());
+      if (!index) expect(Object.fromEntries(result.body.allocations.map((row: { releaseId: string; amountMicros: string }) => [row.releaseId, row.amountMicros])))
+        .toEqual({ 'lagos-alte-1': '3144750', 'austin-indie-0': '1048250' });
+      expect((await settle().expect(200)).body.pool.settlementTransactionId).toBe(result.body.pool.settlementTransactionId);
+    }
+  });
+  it('reconciles every balance and journal', async () => {
+    const clearing = await db.walletAccount.findFirstOrThrow({ where: { kind: 'funding_clearing' } });
+    const spending = await db.walletAccount.findFirstOrThrow({ where: { kind: 'spending', ownerId: buyer } });
+    await expect(db.walletTransaction.create({ data: { kind: 'top_up', environment: 'sandbox', businessKey: 'unbalanced', metadata: {}, grossMicros: 500n,
+      entries: { create: [{ accountId: clearing.id, amountMicros: -499n }, { accountId: spending.id, amountMicros: 500n }] } } })).rejects.toThrow();
+    expect((await db.walletAccount.findUniqueOrThrow({ where: { id: spending.id } })).balanceMicros).toBe(spending.balanceMicros);
+    const { command, fund } = await import('../services/ledger.js');
+    const key = randomUUID();
+    await expect(command(buyer, 'fault', key, {}, async (tx, businessKey) => {
+      await fund(tx, buyer, businessKey, 5000000n);
+      throw new Error('injected failure');
+    })).rejects.toThrow('injected failure');
+    expect(await db.idempotencyKey.count({ where: { key } })).toBe(0);
+    expect((await db.walletAccount.findUniqueOrThrow({ where: { id: spending.id } })).balanceMicros).toBe(spending.balanceMicros);
+    const bad = await db.$queryRaw`SELECT account.id FROM wallet_accounts account LEFT JOIN ledger_entries entry ON entry.account_id = account.id
+      GROUP BY account.id HAVING account.balance_micros <> coalesce(sum(entry.amount_micros), 0)`;
+    expect(bad).toEqual([]);
+    expect(await db.$queryRaw`SELECT transaction_id FROM ledger_entries GROUP BY transaction_id HAVING count(*) < 2 OR sum(amount_micros) <> 0`).toEqual([]);
+  });
+  it('has a single winner when two collectors request the last serial', async () => {
+    const series = await db.collectorSeries.create({ data: { releaseId: 'lagos-alte-1', tier: 'core', title: 'Last serial', published: true, supply: 25,
+      primaryPriceCents: 799, editions: { createMany: { data: Array.from({ length: 25 }, (_, index) => ({ serialNumber: index + 1, ownerId: index < 24 ? artist : null })) } } } });
+    const race = await Promise.all([buyer, seller].map(userId => purchase(`series/${series.id}/buy`, { expectedPriceCents: 799 }, userId)));
+    expect(race.map(result => result.status).sort()).toEqual([201,409]);
+    expect(race.find(result => result.status === 201)!.body.edition.serialNumber).toBe(25);
+    expect(race.find(result => result.status === 409)!.body.code).toBe('SOLD_OUT');
+    expect(await db.collectorTransfer.count({ where: { edition: { seriesId: series.id } } })).toBe(1);
+  });
+  it('honors cancellation and does not open an unfunded renewal pool', async () => {
+    const { processDuePeriods } = await import('../services/supporter.js');
+    await purchase('supporter/cancel', {}, seller).expect(200);
+    const userId = 'demo-fan-2';
+    await purchase('series/alpha-discovery/buy', { expectedPriceCents: 300 }, userId).expect(201);
+    await db.supporterSubscription.updateMany({ where: { userId: { in: [seller, userId] } }, data: { periodEnd: new Date() } });
+    await processDuePeriods(db);
+    expect((await db.supporterSubscription.findUniqueOrThrow({ where: { userId: seller } })).status).toBe('cancelled');
+    expect((await db.supporterSubscription.findUniqueOrThrow({ where: { userId } })).status).toBe('past_due');
+    expect(await db.monthlyPayoutPool.count({ where: { subscription: { userId } } })).toBe(1);
+  });
+});

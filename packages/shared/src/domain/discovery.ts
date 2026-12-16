@@ -13,7 +13,7 @@ export interface DiscoveryChannel {
 export interface DiscoverStoreQuery {
   genre?: string;
   q?: string;
-  type?: 'single' | 'album' | 'music_video' | 'visualizer';
+  type?: 'single' | 'ep' | 'album' | 'music_video' | 'visualizer';
   cursor?: string;
   limit?: number;
 }

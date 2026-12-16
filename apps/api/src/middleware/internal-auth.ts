@@ -30,8 +30,8 @@ export function requireInternalUser(
 ): void {
   const userId = req.headers['x-user-id'];
 
-  if (!hasValidInternalSecret(req) || typeof userId !== 'string') {
-    res.status(401).json({ error: 'Unauthorized' });
+  if (!hasValidInternalSecret(req) || typeof userId !== 'string' || !userId.trim() || userId.length > 128) {
+    res.status(401).json({ error: 'Unauthorized', message: 'Unauthorized', code: 'UNAUTHORIZED', requestId: res.getHeader('X-Request-Id') });
     return;
   }
 

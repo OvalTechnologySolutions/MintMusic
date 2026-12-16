@@ -1,3 +1,15 @@
+## Integrated alpha sandbox
+
+Build the API and prepare a dedicated seeded database using [the API alpha guide](../api/ALPHA.md). Start the API with `ALPHA_SANDBOX_MODE=true`, `PORT=4001`, `PUBLIC_API_URL=http://127.0.0.1:4001` and `CORS_ORIGIN=http://127.0.0.1:3000`. Set the same private `INTERNAL_API_SECRET` in both processes and configure a separate `AUTH_SECRET` for NextAuth.
+
+In this workspace set `MINT_ALPHA_UI=true`, `NEXT_PUBLIC_API_URL=http://127.0.0.1:4001`, `NEXT_PUBLIC_APP_URL=http://127.0.0.1:3000` and `AUTH_URL=http://127.0.0.1:3000`. For a private local demo only, set `MINT_LOCAL_FIXTURES=true` and run `npm run dev -- --webpack --hostname 127.0.0.1 --port 3000` here. Use the exact 127.0.0.1 origin. Do not expose or tunnel the fixture server. The local buyer and artist are distinct seeded identities; switching tabs does not grant a user creator privileges. The demo uses generated tones and simulated funds. Disable fixtures for OAuth and invitation testing. The alpha flag defaults off, preserving the previous app.
+
+Try Discover → Lagos Alté → Play 15s hook → Play full track. Select a studio cut, review the wallet balance, confirm, and reload Collection. License receipts appear in Collection. Real payment and DRM flows are not part of this demo.
+
+Every account opens in collector view. Use Account → Join as an artist to apply. Approval is separate from human verification. In local fixture mode, use Account → Sign in as demo artist to test a separate approved account, then Switch to artist view. Switch back to collector view to collect as that same artist, or use Account → Sign in as demo collector to return to the original wallet.
+
+The studio publishes demo songs using existing generated audio. Non-fixture uploads need storage and a running media worker. Physical drops are announcements with external shop links, not wallet purchases. Follow the artist in Discover to see recent drops in Market.
+
 This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
 
 ## Getting Started

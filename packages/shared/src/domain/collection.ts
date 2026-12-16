@@ -1,11 +1,18 @@
-export interface CollectionItem {
+import type { ReleaseMedia } from './release-media.js';
+
+export interface CollectionItem extends ReleaseMedia {
   releaseId: string;
   title: string;
   type: string;
-  coverUrl?: string;
+  coverUrl?: string | null;
+  priceCents: number;
+  tracks?: { id: string; title: string; trackNumber: number }[];
+  trackId?: string | null;
   creatorName: string;
   purchasedAt: string;
 }
+
+export type SavedHook = Omit<CollectionItem, 'purchasedAt'> & { type: 'hook'; savedAt: string };
 
 export interface PlaybackTokenRequest {
   releaseId: string;

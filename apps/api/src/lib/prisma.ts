@@ -20,6 +20,14 @@ export async function disconnectPrisma() {
   }
 }
 
+export async function assertLedgerMode() {
+  const db = await getPrisma();
+  const mode = await db.ledgerDeployment.findUnique({ where: { id: 1 } });
+  if (mode && mode.environment !== (env.ALPHA_SANDBOX_MODE ? 'sandbox' : 'live')) {
+    throw new Error('Database ledger environment does not match this deployment');
+  }
+}
+
 /** Health check helper */
 export async function pingDatabase(): Promise<boolean> {
   if (!isDatabaseConfigured()) return false;

@@ -1,0 +1,62 @@
+import { useEffect, useState } from 'react';
+import type { Page } from '@mintmusic/shared';
+
+export class ApiFailure extends Error {
+  constructor(message: string, readonly status: number, readonly code: string) { super(message); }
+}
+
+export async function api<Result>(path: string, body?: object, options: RequestInit = {}): Promise<Result> {
+  const response = await fetch('/api/' + path, {
+    cache: 'no-store', method: body ? 'POST' : 'GET', ...options,
+    headers: { 'Content-Type': 'application/json', ...options.headers },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await response.json();
+  if (!response.ok) throw new ApiFailure(data.message ?? data.error ?? 'Request failed', response.status, data.code);
+  if (path === 'alpha/me') {
+    data.fixture = response.headers.get('X-Mint-Fixture') === 'true';
+    data.entered = response.headers.get('X-Mint-Entered') === 'true';
+    data.returning = response.headers.get('X-Mint-Returning') === 'true';
+  }
+  return data;
+}
+
+async function allPages<Item>(path: string, signal: AbortSignal) {
+  const items: Item[] = [];
+  let cursor: string | undefined;
+  do {
+    const params = new URLSearchParams({ limit: '50' });
+    if (cursor) params.set('cursor', cursor);
+    const page: Page<Item> = await api(path + '?' + params, undefined, { signal });
+    items.push(...page.items);
+    cursor = page.nextCursor;
+  } while (cursor);
+  return { items };
+}
+
+export function usePages<Item>(path: string, revision: number) {
+  return useData<Page<Item>>(path, revision, allPages<Item>);
+}
+
+export function useData<Result>(path: string | null, revision: string | number = 0,
+  load?: (path: string, signal: AbortSignal) => Promise<Result>) {
+  const [retry, setRetry] = useState(0);
+  const key = JSON.stringify([path, revision, retry]);
+  const [state, setState] = useState<{ key: string; data?: Result; error?: Error }>();
+  useEffect(() => {
+    if (!path) return;
+    const cancel = new AbortController();
+    const request = load ? load(path, cancel.signal) : api<Result>(path, undefined, { signal: cancel.signal });
+    request.then(data => {
+      if (!cancel.signal.aborted) setState({ key, data });
+    }).catch(error => {
+      if (!cancel.signal.aborted) setState({ key, error });
+    });
+    return () => cancel.abort();
+  }, [path, key, load]);
+  return { ...(state?.key === key ? state : {}), retry: () => setRetry(value => value + 1) };
+}
+
+export type Order = { title: string; path: string; cents: number; body: object; details: string; method?: 'DELETE' | 'POST' };
+export type Checkout = (order: Order) => void;
+export const price = (cents: number) => '$' + (cents / 100).toFixed(2);

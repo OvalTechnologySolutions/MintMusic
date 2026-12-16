@@ -25,6 +25,20 @@ export interface PresignedUpload {
   expiresInSeconds: number;
 }
 
+export async function storageClient() {
+  if (!isStorageConfigured()) throw new ServiceUnavailableError('Storage unavailable');
+  const { S3Client } = await import('@aws-sdk/client-s3');
+  return new S3Client({ region: env.S3_REGION, endpoint: env.S3_ENDPOINT,
+    credentials: { accessKeyId: env.S3_ACCESS_KEY_ID!, secretAccessKey: env.S3_SECRET_ACCESS_KEY! },
+    forcePathStyle: Boolean(env.S3_ENDPOINT) });
+}
+
+export async function presignRead(key: string, expiresIn: number) {
+  const { GetObjectCommand } = await import('@aws-sdk/client-s3');
+  const { getSignedUrl } = await import('@aws-sdk/s3-request-presigner');
+  return getSignedUrl(await storageClient(), new GetObjectCommand({ Bucket: env.S3_BUCKET, Key: key }), { expiresIn });
+}
+
 /**
  * Returns a presigned PUT URL for direct client → object storage upload.
  * Configure S3-compatible storage (AWS S3, Cloudflare R2, MinIO).
@@ -48,18 +62,10 @@ export async function createPresignedUpload(
   const storageKey = `uploads/${creatorId}/${randomUUID()}.${ext}`;
 
   // Dynamic import keeps dev usable without AWS creds until configured
-  const { S3Client, PutObjectCommand } = await import('@aws-sdk/client-s3');
+  const { PutObjectCommand } = await import('@aws-sdk/client-s3');
   const { getSignedUrl } = await import('@aws-sdk/s3-request-presigner');
 
-  const client = new S3Client({
-    region: env.S3_REGION,
-    endpoint: env.S3_ENDPOINT,
-    credentials: {
-      accessKeyId: env.S3_ACCESS_KEY_ID!,
-      secretAccessKey: env.S3_SECRET_ACCESS_KEY!,
-    },
-    forcePathStyle: Boolean(env.S3_ENDPOINT),
-  });
+  const client = await storageClient();
 
   const command = new PutObjectCommand({
     Bucket: env.S3_BUCKET!,

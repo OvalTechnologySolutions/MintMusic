@@ -1,0 +1,6 @@
+CREATE TABLE "saved_hooks" (
+  "user_id" TEXT NOT NULL REFERENCES "users"("id") ON DELETE CASCADE ON UPDATE CASCADE,
+  "release_id" TEXT NOT NULL REFERENCES "releases"("id") ON DELETE CASCADE ON UPDATE CASCADE,
+  "saved_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY ("user_id", "release_id")
+);

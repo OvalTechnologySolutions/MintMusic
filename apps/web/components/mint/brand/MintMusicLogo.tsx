@@ -19,7 +19,7 @@ export function MintMusicLogo({
   className?: string;
   style?: CSSProperties;
 }) {
-  const musicColor = variant === 'dark' ? 'var(--paper-white)' : 'var(--warm-ink)';
+  const musicColor = variant === 'dark' ? 'var(--paper-white)' : '#000';
   return (
     <span
       className={className}
@@ -34,13 +34,13 @@ export function MintMusicLogo({
       <span
         style={{
           fontFamily: 'var(--font-manrope), system-ui, sans-serif',
-          fontWeight: 800,
+          fontWeight: 600,
           letterSpacing: '-0.02em',
           fontSize: size * 0.82,
           lineHeight: 1,
         }}
       >
-        <span style={{ color: 'var(--mint-primary)' }}>mint</span>
+        <span style={{ color: variant === 'dark' ? '#7FC7A5' : '#142323' }}>mint</span>
         <span style={{ color: musicColor }}>music</span>
       </span>
     </span>
