@@ -30,20 +30,16 @@ export function AlphaApp() {
   const { data, status } = useSession();
   const user = data?.user?.id ?? status;
   const identity = useData<Context>('alpha/me', user);
-  const params = useSearchParams();
   const [plansOpen, setPlansOpen] = useState(false);
   const context = identity.data;
   const unauthorized = identity.error instanceof ApiFailure && identity.error.status === 401;
   if (unauthorized || (context?.fixture && !context.entered)) {
     return <Landing demo={!!context?.fixture} returning={context?.returning} refresh={identity.retry} />;
   }
-  if (context && (!context.member || plansOpen || params.has('plans'))) {
+  if (context && (!context.member || plansOpen)) {
     function closePlans() {
       setPlansOpen(false);
       identity.retry();
-      const url = new URL(window.location.href);
-      url.searchParams.delete('plans');
-      window.history.replaceState(null, '', url);
     }
     return <Paywall context={context} cancel={context.member ? closePlans : undefined}
       refresh={closePlans} />;
