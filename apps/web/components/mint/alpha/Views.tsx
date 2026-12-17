@@ -3,6 +3,7 @@
 import { MerchIcon } from './Merch';
 import { useRef, useState } from 'react';
 import { RedeemCode } from './Gifts';
+import { AlphaNotice } from './AlphaNotice';
 import { DeleteAccount } from './DeleteAccount';
 import { signOut } from 'next-auth/react';
 import { mintAccess, formatUsdMicros, TERMS_VERSION, type AlphaContext, type BookingInquiryDto, type CollectionItem, type DemandMetrics,
@@ -136,6 +137,7 @@ export function Account({ children, context, reload, refresh, checkout, revision
       <p role="status">{notice}</p>
     </article></div>
     {children}
+    <AlphaNotice />
     <RedeemCode reload={reload} refresh={refresh} />
     <button type="button" className="account-sign-out" onClick={async () => {
       if (!context.fixture) return signOut({ redirectTo: '/' });

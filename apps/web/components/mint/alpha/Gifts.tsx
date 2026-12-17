@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { signIn } from 'next-auth/react';
 import { MintMusicLogo } from '../brand/MintMusicLogo';
 import { CoverArt } from '../player/CoverArt';
+import { AlphaNotice } from './AlphaNotice';
 import { api } from './client';
 
 type Gift = { code: string; link: string; expiresAt: string };
@@ -137,6 +138,7 @@ export function GiftPlayer({ code, signedIn, collector, member }: {
         <p>{signedIn ? 'Keep this song in your collection.' : 'Create an account or sign in with Google to keep this song.'}</p>
         <button className="primary" disabled={busy} onClick={accept}>
           {busy ? 'One moment…' : signedIn ? 'Save to collection' : 'Continue with Google'}</button>
+        {!signedIn && <AlphaNotice />}
       </> : <button className="primary" onClick={() => {
         setOpened(true);
         audio.current?.play().catch(() => setError('Press play to start the song.'));

@@ -181,6 +181,18 @@
 .mint-landing button { width: 100%; min-height: 50px; margin-top: 10px; border-radius: 28px; }
 .mint-landing button:not(.primary) { background: transparent; }
 .mint-landing label { text-align: left; }
+.alpha .alpha-disclaimer {
+  width: min(100%, 28rem); margin: 20px auto 0; text-align: center;
+  font-size: 14px; line-height: 1.55;
+}
+.alpha .alpha-disclaimer > p { margin: 0; font-size: 13px; }
+.alpha-disclaimer summary { color: var(--accent, #9adbbd); font-weight: 500; }
+.alpha-disclaimer summary:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.alpha-disclaimer details > div { text-align: left; border-block: 1px solid #ffffff20; }
+.alpha .alpha-disclaimer details p { margin: 12px 0; }
+.alpha-disclaimer strong { color: #fcfdfd; }
+.plan-gate .alpha-disclaimer { margin: 8px auto 12px; }
+.gift-player .alpha-disclaimer { margin-top: 0; }
 .mint-account { display: flex; align-items: center; gap: 8px; }
 .alpha .mint-avatar, .mint-portrait {
   border-radius: 50%; color: #9adbbd; background: #7fc7a51a; padding: 0; overflow: hidden;

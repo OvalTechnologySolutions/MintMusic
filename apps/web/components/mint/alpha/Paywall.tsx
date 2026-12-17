@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { signOut } from 'next-auth/react';
 import { mintAccess, mintPlans, type AlphaContext } from '@mintmusic/shared';
 import { MintMusicLogo } from '../brand/MintMusicLogo';
+import { AlphaNotice } from './AlphaNotice';
 import { api, ApiFailure, price } from './client';
 
 const plans = [
@@ -44,7 +45,7 @@ export function Paywall({ context, refresh, cancel }: {
     }}>
       <MintMusicLogo size={34} />
       <h1>{context.member ? 'Your plans' : 'Choose your plan'}</h1>
-      <p>Alpha preview · No real charges</p>
+      <AlphaNotice />
       <fieldset disabled={busy} aria-label="Subscription plan">
         {plans.map(({ id, detail }) => {
           const current = access.current === mintPlans[id];
