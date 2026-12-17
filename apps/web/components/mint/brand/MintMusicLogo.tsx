@@ -1,4 +1,5 @@
 import type { CSSProperties } from 'react';
+import Image from 'next/image';
 import { MintMusicMark } from './MintMusicMark';
 
 /**
@@ -19,30 +20,10 @@ export function MintMusicLogo({
   className?: string;
   style?: CSSProperties;
 }) {
-  const musicColor = variant === 'dark' ? 'var(--paper-white)' : 'var(--warm-ink)';
-  return (
-    <span
-      className={className}
-      style={{
-        display: 'inline-flex',
-        alignItems: 'center',
-        gap: size * 0.32,
-        ...style,
-      }}
-    >
-      {showMark && <MintMusicMark size={size} />}
-      <span
-        style={{
-          fontFamily: 'var(--font-manrope), system-ui, sans-serif',
-          fontWeight: 800,
-          letterSpacing: '-0.02em',
-          fontSize: size * 0.82,
-          lineHeight: 1,
-        }}
-      >
-        <span style={{ color: 'var(--mint-primary)' }}>mint</span>
-        <span style={{ color: musicColor }}>music</span>
-      </span>
-    </span>
-  );
+  const width = Math.round(size * 3.55);
+  return <span className={className} style={{ display: 'inline-flex', alignItems: 'center', gap: size * .17, ...style }}>
+    {showMark && <MintMusicMark size={size} title="" />}
+    <Image loading="eager" unoptimized src={`/brand/wordmark-core-${variant}.png`} alt="mintmusic"
+      width={width} height={Math.round(width * 166 / 1037)} style={{ height: 'auto' }} />
+  </span>;
 }

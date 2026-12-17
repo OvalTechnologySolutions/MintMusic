@@ -7,11 +7,14 @@ export type JobName =
   | 'drm-package'
   | 'taste-sync'
   | 'radio-rotate'
+  | 'supporter-settle'
+  | 'supporter-renew'
   | 'transcode';
 
 export async function enqueueJob(
   name: JobName,
-  data: Record<string, unknown>
+  data: Record<string, unknown>,
+  jobId?: string
 ): Promise<void> {
   if (!env.REDIS_URL) {
     console.info(`[worker] skipped ${name} (REDIS_URL not set)`, data);
@@ -21,9 +24,9 @@ export async function enqueueJob(
   // Dynamic import keeps API bootable without Redis in dev
   const { Queue } = await import('bullmq');
   const queue = new Queue('mintmusic', { connection: { url: env.REDIS_URL } });
-  await queue.add(name, data, {
-    removeOnComplete: 100,
-    removeOnFail: 50,
-  });
-  await queue.close();
+  try {
+    await queue.add(name, data, { jobId, removeOnComplete: 100, removeOnFail: 50 });
+  } finally {
+    await queue.close();
+  }
 }

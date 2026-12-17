@@ -1,0 +1,1 @@
+ALTER TABLE "purchases" ADD COLUMN "gifted" BOOLEAN NOT NULL DEFAULT false;

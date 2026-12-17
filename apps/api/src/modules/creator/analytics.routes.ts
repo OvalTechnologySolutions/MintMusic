@@ -23,7 +23,7 @@ analyticsRouter.get(
     const db = await getPrisma();
     const creatorId = req.userId!;
 
-    const [purchases, playEvents, releases] = await Promise.all([
+    const [purchases, reports, releases] = await Promise.all([
       db.purchase.findMany({
         where: {
           release: { creatorId },
@@ -35,7 +35,12 @@ analyticsRouter.get(
         where: {
           release: { creatorId },
           createdAt: { gte: since },
+          kind: 'full',
+          listenedMs: { gt: 0 },
+          synthetic: false,
         },
+        select: { id: true, userId: true, source: true, sessionId: true, releaseId: true },
+        orderBy: { createdAt: 'asc' },
       }),
       db.release.findMany({
         where: { creatorId },
@@ -43,6 +48,7 @@ analyticsRouter.get(
       }),
     ]);
 
+    const playEvents = [...new Map(reports.map(report => [report.sessionId ?? report.id, report])).values()];
     const revenueCents = purchases.reduce((s, p) => s + p.amountCents, 0);
     const listensBySource: Record<string, number> = {};
     for (const e of playEvents) {

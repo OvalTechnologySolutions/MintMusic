@@ -2,6 +2,7 @@
 
 import type { CSSProperties } from 'react';
 import type { Artwork } from '../lib/types';
+import { CoverArt } from './CoverArt';
 
 /**
  * VinylRecord — layered CSS/SVG disc: grooves, soft highlight, center label
@@ -23,7 +24,6 @@ export function VinylRecord({
   className?: string;
   style?: CSSProperties;
 }) {
-  const label = size * 0.42;
   const animate = spinning && !reducedMotion;
 
   return (
@@ -66,25 +66,24 @@ export function VinylRecord({
         <div
           className="relative grid place-items-center rounded-full overflow-hidden"
           style={{
-            width: label,
-            height: label,
+            width: artwork.releaseId ? '48%' : '42%',
+            height: artwork.releaseId ? '48%' : '42%',
             background: `linear-gradient(135deg, ${artwork.from} 0%, ${artwork.to} 100%)`,
             boxShadow: 'inset 0 0 0 2px rgba(0,0,0,0.15)',
           }}
         >
-          {artwork.imageUrl ? (
+          {artwork.releaseId ? <CoverArt releaseId={artwork.releaseId} coverUrl={artwork.imageUrl} /> : artwork.imageUrl ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img
               src={artwork.imageUrl}
               alt=""
               className="absolute inset-0 h-full w-full object-cover opacity-90"
             />
-          ) : null}
-          {/* leaf glyph */}
+          ) : (
           <svg
             viewBox="0 0 100 100"
-            width={label * 0.5}
-            height={label * 0.5}
+            width="50%"
+            height="50%"
             className="relative"
             aria-hidden="true"
           >
@@ -99,11 +98,11 @@ export function VinylRecord({
               <line x1="53" y1="65" x2="53" y2="39" />
               <line x1="58" y1="59" x2="58" y2="45" />
             </g>
-          </svg>
+          </svg>)}
           {/* spindle hole */}
           <div
             className="absolute rounded-full"
-            style={{ width: size * 0.03, height: size * 0.03, background: '#050506' }}
+            style={{ width: '7%', height: '7%', background: '#050506' }}
           />
         </div>
       </div>

@@ -1,4 +1,6 @@
-export type ReleaseType = 'single' | 'album' | 'music_video' | 'visualizer';
+import type { ProviderKey } from './release-media.js';
+
+export type ReleaseType = 'single' | 'ep' | 'album' | 'music_video' | 'visualizer';
 export type MediaFormat = 'mp3' | 'wav' | 'mp4';
 
 export const ALLOWED_MEDIA_MIME: Record<MediaFormat, string[]> = {
@@ -7,7 +9,12 @@ export const ALLOWED_MEDIA_MIME: Record<MediaFormat, string[]> = {
   mp4: ['video/mp4', 'audio/mp4'],
 };
 
-export interface CreateReleaseRequest {
+export interface CreateReleaseRequest extends Partial<Record<ProviderKey, string>> {
+  offerType?: 'standard' | 'micro_drop';
+  tempoBpm?: number;
+  moodTags?: string[];
+  streamPolicy?: 'owned' | 'public_full' | 'preview_only';
+  sceneSlug?: string;
   type: ReleaseType;
   title: string;
   description?: string;
@@ -18,7 +25,7 @@ export interface CreateReleaseRequest {
   /** Primary asset for single / music_video / visualizer */
   mediaAssetId?: string;
   coverUrl?: string;
-  /** Multi-track album: one media asset per track */
+  featuredTrackNumber?: number;
   tracks?: CreateTrackRequest[];
 }
 

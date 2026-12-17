@@ -1,5 +1,3 @@
-import { proxyToApi } from '@/lib/bff';
+import { alphaRoute } from '@/lib/alpha-bff';
 
-export async function GET() {
-  return proxyToApi('/v1/collection');
-}
+export const GET = alphaRoute('collection');

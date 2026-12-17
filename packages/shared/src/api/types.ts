@@ -2,6 +2,9 @@ import type { ArtistProfile, ArtistProfileUpdate } from '../artist/profile.js';
 
 export interface ApiErrorBody {
   error: string;
+  code?: string;
+  message?: string;
+  requestId?: string;
   details?: string[];
 }
 
@@ -30,5 +33,9 @@ export type FeatureFlag =
 
 export interface ApiCapabilitiesResponse {
   version: string;
-  features: Record<FeatureFlag, 'planned' | 'beta' | 'live'>;
+  mode?: 'sandbox' | 'live';
+  providers?: Record<string, boolean>;
+  features: Record<FeatureFlag, 'planned' | 'beta' | 'live'> & Partial<Record<'previews' | 'scenes' | 'verification' | 'epk' | 'wallet' | 'sync' | 'drops' | 'market' | 'supporter' | 'alpha', 'planned' | 'beta' | 'live'>>;
 }
+
+export interface Page<T> { items: T[]; nextCursor?: string }

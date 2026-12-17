@@ -1,8 +1,10 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { env, isPlaybackConfigured } from '../config/env.js';
+import { env } from '../config/env.js';
 import { ServiceUnavailableError } from './errors.js';
 
 export interface PlaybackClaims {
+  mediaAssetId?: string;
+  kind?: 'preview' | 'full';
   sub: string;
   releaseId: string;
   trackId?: string;
@@ -20,9 +22,9 @@ export function createPlaybackToken(
   userId: string,
   releaseId: string,
   sessionId: string,
-  options?: { trackId?: string; drmSystem?: string }
+  options?: { trackId?: string; drmSystem?: string; mediaAssetId?: string; kind?: 'preview' | 'full' }
 ): { token: string; expiresAt: Date } {
-  if (!isPlaybackConfigured() || !env.PLAYBACK_JWT_SECRET) {
+  if (!signingKey) {
     throw new ServiceUnavailableError('Playback is not configured');
   }
 
@@ -31,12 +33,14 @@ export function createPlaybackToken(
     sub: userId,
     releaseId,
     sessionId,
+    mediaAssetId: options?.mediaAssetId,
+    kind: options?.kind,
     exp,
     ...(options?.trackId ? { trackId: options.trackId } : {}),
     ...(options?.drmSystem ? { drmSystem: options.drmSystem } : {}),
   };
   const body = base64Url(JSON.stringify(payload));
-  const sig = createHmac('sha256', env.PLAYBACK_JWT_SECRET)
+  const sig = createHmac('sha256', signingKey)
     .update(body)
     .digest('base64url');
   return {
@@ -45,11 +49,13 @@ export function createPlaybackToken(
   };
 }
 
+const signingKey = env.PLAYBACK_JWT_SECRET ?? (env.ALPHA_SANDBOX_MODE ? randomBytes(32) : null);
+
 export function verifyPlaybackToken(token: string): PlaybackClaims | null {
-  if (!env.PLAYBACK_JWT_SECRET) return null;
+  if (!signingKey || token.split('.').length !== 2) return null;
   const [body, sig] = token.split('.');
   if (!body || !sig) return null;
-  const expected = createHmac('sha256', env.PLAYBACK_JWT_SECRET)
+  const expected = createHmac('sha256', signingKey)
     .update(body)
     .digest('base64url');
   try {
@@ -60,12 +66,13 @@ export function verifyPlaybackToken(token: string): PlaybackClaims | null {
   const claims = JSON.parse(
     Buffer.from(body, 'base64url').toString('utf8')
   ) as PlaybackClaims;
-  if (claims.exp < Math.floor(Date.now() / 1000)) return null;
+  if (claims.exp <= Math.floor(Date.now() / 1000)) return null;
   return claims;
 }
 
 export function hashToken(token: string): string {
-  return createHmac('sha256', env.PLAYBACK_JWT_SECRET ?? 'dev')
+  if (!signingKey) throw new ServiceUnavailableError('Playback is not configured');
+  return createHmac('sha256', signingKey)
     .update(token)
     .digest('hex');
 }

@@ -1,6 +1,9 @@
 import Stripe from 'stripe';
 import { config, isStripeConfigured } from '../config.js';
-import { isDatabaseConfigured } from '../config/env.js';
+import { env, isDatabaseConfigured } from '../config/env.js';
+import { getPrisma } from '../lib/prisma.js';
+import { micros } from '../lib/money.js';
+import { fund, serializable } from './ledger.js';
 import { findUserById, setStripeConnect } from '../store/users.js';
 
 let stripe: Stripe | null = null;
@@ -152,7 +155,7 @@ export async function createReleaseCheckout(
   const db = await getPrisma();
 
   const release = await db.release.findFirst({
-    where: { id: releaseId, published: true },
+    where: { id: releaseId, published: true, offerType: 'standard', tracks: { none: {} } },
     include: { creator: true },
   });
   if (!release) throw new Error('Release not found');
@@ -163,7 +166,8 @@ export async function createReleaseCheckout(
 
   const existing = await db.purchase.findUnique({
     where: {
-      collectorId_releaseId: {
+      collectorId_releaseId_songKey: {
+        songKey: '',
         collectorId: collectorUserId,
         releaseId,
       },
@@ -239,7 +243,7 @@ async function recordReleasePurchase(session: Stripe.Checkout.Session): Promise<
   const db = await getPrisma();
 
   const release = await db.release.findUnique({ where: { id: releaseId } });
-  if (!release) return;
+  if (!release || release.offerType !== 'standard') return;
 
   const paymentIntentId =
     typeof session.payment_intent === 'string'
@@ -248,7 +252,8 @@ async function recordReleasePurchase(session: Stripe.Checkout.Session): Promise<
 
   await db.purchase.upsert({
     where: {
-      collectorId_releaseId: {
+      collectorId_releaseId_songKey: {
+        songKey: '',
         collectorId: collectorUserId,
         releaseId,
       },
@@ -262,6 +267,37 @@ async function recordReleasePurchase(session: Stripe.Checkout.Session): Promise<
     update: {
       stripePaymentId: paymentIntentId ?? session.id,
     },
+  });
+}
+
+export async function createWalletCheckout(id: string, userId: string) {
+  if (!env.ALPHA_LIVE_PAYMENTS_ENABLED || env.ALPHA_SANDBOX_MODE) throw new Error('Live funding disabled');
+  const db = await getPrisma();
+  const funding = await db.walletFunding.findFirstOrThrow({ where: { id, userId } });
+  const client = getStripe();
+  const session = funding.checkoutId ? await client.checkout.sessions.retrieve(funding.checkoutId) : await client.checkout.sessions.create({
+    mode: 'payment', payment_method_types: ['card'], metadata: { type: 'wallet_funding', fundingId: id },
+    success_url: `${config.webUrl}/collector?funding=complete`, cancel_url: `${config.webUrl}/collector?funding=cancelled`,
+    line_items: [{ quantity: 1, price_data: { currency: 'usd', unit_amount: funding.amountCents, product_data: { name: 'MintMusic Wallet' } } }],
+  }, { idempotencyKey: `wallet_${id}` });
+  if (!funding.checkoutId) await db.walletFunding.update({ where: { id }, data: { checkoutId: session.id } });
+  return { sessionId: session.id, checkoutUrl: session.url };
+}
+
+async function creditFunding(session: Stripe.Checkout.Session, event: Stripe.Event) {
+  const id = session.metadata?.fundingId;
+  const paymentId = typeof session.payment_intent === 'string' ? session.payment_intent : session.payment_intent?.id;
+  if (!id || !paymentId || !env.ALPHA_LIVE_PAYMENTS_ENABLED || env.ALPHA_SANDBOX_MODE || session.currency !== 'usd' ||
+    session.mode !== 'payment' || session.livemode !== event.livemode || event.livemode !== config.stripeSecretKey.includes('_live_')) throw new Error('Invalid wallet funding');
+  await serializable(async tx => {
+    await tx.$queryRaw`SELECT id FROM wallet_fundings WHERE id = ${id} FOR UPDATE`;
+    const funding = await tx.walletFunding.findUniqueOrThrow({ where: { id } });
+    if (funding.checkoutId !== session.id || funding.amountCents !== session.amount_total) throw new Error('Funding mismatch');
+    if (session.livemode === false && env.NODE_ENV === 'production') throw new Error('Test payments cannot fund production wallets');
+    if (funding.transactionId && funding.paymentId === paymentId) return;
+    if (funding.transactionId) throw new Error('Payment mismatch');
+    const { transactionId } = await fund(tx, funding.userId, `stripe:${id}`, micros(funding.amountCents), paymentId);
+    await tx.walletFunding.update({ where: { id }, data: { paymentId, eventId: event.id, transactionId } });
   });
 }
 
@@ -293,7 +329,8 @@ export async function handleStripeWebhook(
   if (event.type === 'checkout.session.completed') {
     const session = event.data.object as Stripe.Checkout.Session;
     if (session.payment_status === 'paid') {
-      await recordReleasePurchase(session);
+      if (session.metadata?.type === 'wallet_funding') await creditFunding(session, event);
+      else await recordReleasePurchase(session);
     }
   }
 }

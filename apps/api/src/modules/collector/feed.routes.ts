@@ -4,11 +4,12 @@ import { asyncHandler, ensureDatabase } from '../../middleware/async-handler.js'
 import type { AuthedRequest } from '../../middleware/internal-auth.js';
 import { requireInternalUser } from '../../middleware/internal-auth.js';
 import type { FeedResponse } from '@mintmusic/shared';
+import { requireAlphaIfSandbox } from '../../middleware/alpha.js';
 import { routeParam } from '../../lib/route-param.js';
 
 export const feedRouter = Router();
 
-feedRouter.use(requireInternalUser, ensureDatabase);
+feedRouter.use(requireInternalUser, ensureDatabase, requireAlphaIfSandbox);
 
 /** GET /v1/feed?cursor= */
 feedRouter.get(
@@ -71,6 +72,10 @@ feedRouter.post(
   asyncHandler(async (req: AuthedRequest, res) => {
     const db = await getPrisma();
     const creatorId = routeParam(req.params.creatorId);
+    if (creatorId === req.userId || !await db.user.findFirst({ where: { id: creatorId, creatorStatus: 'approved' } })) {
+      res.status(404).json({ error: 'Artist unavailable' });
+      return;
+    }
     await db.follow.upsert({
       where: {
         collectorId_creatorId: {

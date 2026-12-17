@@ -2,9 +2,9 @@ import type { MetadataRoute } from 'next';
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: 'MintMusic — hear it fresh.',
-    short_name: 'MintMusic',
-    description: 'Discover music as spinning vinyl. Swipe to collect.',
+    name: 'mintmusic — fresh pressings, every day.',
+    short_name: 'mintmusic',
+    description: 'Discover music by city, hear 20-second previews and collect exclusive recordings.',
     id: '/',
     start_url: '/',
     scope: '/',
@@ -33,9 +33,6 @@ export default function manifest(): MetadataRoute.Manifest {
         type: 'image/png',
         purpose: 'maskable',
       },
-      { src: '/brand/mintmusic-mark.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' },
-      { src: '/icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' },
-      { src: '/brand/mintmusic-maskable.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'maskable' },
     ],
   };
 }

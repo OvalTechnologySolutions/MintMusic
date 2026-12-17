@@ -59,6 +59,7 @@ export interface SongCredit {
  *  uploaded image (data URL). This keeps the sample catalog binary-free while
  *  letting real uploads render their own cover. */
 export interface Artwork {
+  releaseId?: string;
   from: string;
   to: string;
   imageUrl?: string;

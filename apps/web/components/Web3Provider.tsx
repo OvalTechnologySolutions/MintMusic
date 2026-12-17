@@ -1,9 +1,8 @@
 'use client';
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { WagmiProvider, createConfig, http } from 'wagmi';
+import { WagmiProvider, createConfig, http, injected } from 'wagmi';
 import { baseSepolia, sepolia } from 'wagmi/chains';
-import { injected } from 'wagmi/connectors';
 
 /**
  * Wallet integration provider.

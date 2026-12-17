@@ -1,7 +1,9 @@
 import { createApp } from './app.js';
 import { config } from './config/index.js';
-import { disconnectPrisma } from './lib/prisma.js';
+import { assertLedgerMode, disconnectPrisma } from './lib/prisma.js';
+import { isDatabaseConfigured } from './config/env.js';
 
+if (isDatabaseConfigured()) await assertLedgerMode();
 const app = createApp();
 
 const server = app.listen(config.port, () => {

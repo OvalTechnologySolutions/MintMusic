@@ -27,7 +27,15 @@ function optionalString(minLength?: number) {
   }, minLength ? z.string().min(minLength).optional() : z.string().optional());
 }
 
+const flag = z.enum(['true', 'false']).transform(value => value === 'true');
 const envSchema = z.object({
+  ALPHA_SANDBOX_MODE: flag.default('false'),
+  ALPHA_INVITE_REQUIRED: flag.default('true'),
+  ALPHA_REVIEWER_USER_IDS: z.string().default('').transform(value => value.split(',').map(id => id.trim()).filter(Boolean)),
+  ALPHA_LIVE_PAYMENTS_ENABLED: flag.default('false'),
+  ALPHA_FUNDING_DAILY_LIMIT_CENTS: z.coerce.number().int().min(500).max(100000).default(25000),
+  ALPHA_SANDBOX_DATABASE: optionalString(),
+  PUBLIC_API_URL: z.string().url().default('http://localhost:4000'),
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   PORT: z.coerce.number().default(4000),
   CORS_ORIGIN: z.string().default('http://localhost:3000'),
@@ -46,7 +54,7 @@ const envSchema = z.object({
   S3_SECRET_ACCESS_KEY: optionalString(),
   S3_PUBLIC_URL: optionalString(),
   PLAYBACK_JWT_SECRET: optionalString(32),
-  PLAYBACK_TOKEN_TTL_SECONDS: z.coerce.number().default(900),
+  PLAYBACK_TOKEN_TTL_SECONDS: z.coerce.number().int().min(1).max(3600).default(900),
   MEDIA_MAX_BYTES: z.coerce.number().default(524_288_000), // 500MB
   TASTE_TOKEN_ENCRYPTION_KEY: optionalString(32),
   SPOTIFY_CLIENT_ID: optionalString(),
@@ -73,7 +81,28 @@ export function loadEnv(): Env {
     console.error('Invalid environment:', parsed.error.flatten().fieldErrors);
     throw new Error('Invalid environment configuration');
   }
-  return parsed.data;
+  const data = parsed.data;
+  if (data.NODE_ENV === 'production' && ['dev-internal-secret', 'change-me-min-8-chars'].includes(data.INTERNAL_API_SECRET)) {
+    throw new Error('Configure INTERNAL_API_SECRET for production');
+  }
+  if (data.ALPHA_SANDBOX_MODE) {
+    if (data.ALPHA_LIVE_PAYMENTS_ENABLED || data.STRIPE_SECRET_KEY?.includes('_live_') || process.env.NEON_BRANCH === 'production') {
+      throw new Error('Sandbox cannot target live services');
+    }
+    if (data.DATABASE_URL) {
+      const database = new URL(data.DATABASE_URL);
+      const local = ['localhost', '127.0.0.1', '[::1]'].includes(database.hostname);
+      const name = database.pathname.slice(1);
+      if (!name || (data.ALPHA_SANDBOX_DATABASE ? name !== data.ALPHA_SANDBOX_DATABASE :
+        !local || !/(?:^|_)(?:alpha|test|sandbox)(?:_|$)/.test(name)) || /prod(uction)?/i.test(name)) {
+        throw new Error('Configure a dedicated ALPHA_SANDBOX_DATABASE');
+      }
+    }
+    if (data.NODE_ENV === 'production' && (!data.ALPHA_SANDBOX_DATABASE || !data.PLAYBACK_JWT_SECRET || !data.ALPHA_INVITE_REQUIRED)) {
+      throw new Error('Hosted sandbox requires isolation, signed playback and invites');
+    }
+  }
+  return data;
 }
 
 export const env = loadEnv();
@@ -95,7 +124,7 @@ export function isPlaybackConfigured(): boolean {
 }
 
 export function isStripeConfigured(): boolean {
-  return Boolean(env.STRIPE_SECRET_KEY);
+  return !env.ALPHA_SANDBOX_MODE && Boolean(env.STRIPE_SECRET_KEY);
 }
 
 export function isDrmConfigured(): boolean {

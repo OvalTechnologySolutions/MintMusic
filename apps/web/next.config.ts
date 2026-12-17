@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 const monorepoRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
 const nextConfig: NextConfig = {
+  devIndicators: process.env.MINT_ALPHA_UI === 'true' ? false : undefined,
   transpilePackages: ['@mintmusic/shared'],
   outputFileTracingRoot: monorepoRoot,
   turbopack: {

@@ -2,26 +2,26 @@
 
 :root {
   /* ── Record-player design tokens ── */
-  --mint-primary: #7fe9bc;
+  --mint-primary: #7fc7a5;
   --mint-secondary: #6fe3b4;
   --mint-deep: #2fae7a;
   --onyx: #0a0a0b;
   --vinyl: #101012;
   --technical-gray: #2b2b2d;
-  --paper-white: #ffffff;
+  --paper-white: #fcfdfd;
   --studio-gray: #e7e7e4;
-  --charcoal: #1c1f21;
+  --charcoal: #2d3033;
   --warm-ink: #14120f;
-  --warm-beige: #f3eee5;
-  --gold: #c8a24b;
+  --warm-beige: #e8e0d4;
+  --gold: #c9a55c;
   --gold-light: #e8d19a;
 
   /* ── Brand palette used by compliance/policy pages ── */
   --mm-onyx: #0a0a0b;
-  --mm-charcoal: #1c1f21;
+  --mm-charcoal: #2d3033;
   --mm-paper: #f5f2e8;
   --mm-mint: #3fcb93;
-  --mm-mint-soft: #7fe9bc;
+  --mm-mint-soft: #7fc7a5;
   --mm-white: #ffffff;
 
   --background: var(--mm-onyx);
@@ -51,11 +51,15 @@ html {
 }
 
 body {
+  --font-manrope: var(--font-outfit);
+  --font-urbanist: var(--font-outfit);
+  --font-work-sans: var(--font-inter);
+  --font-plex-mono: ui-monospace, monospace;
   margin: 0;
   min-height: 100svh;
   background: var(--background);
   color: var(--foreground);
-  font-family: var(--font-sans), system-ui, sans-serif;
+  font-family: var(--font-inter), system-ui, sans-serif;
   -webkit-tap-highlight-color: color-mix(in srgb, var(--mm-mint) 22%, transparent);
   -webkit-text-size-adjust: 100%;
 }

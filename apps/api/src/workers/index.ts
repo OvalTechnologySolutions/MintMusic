@@ -5,50 +5,19 @@
  */
 import 'dotenv/config';
 import { env } from '../config/env.js';
-import { disconnectPrisma, getPrisma } from '../lib/prisma.js';
+import { assertLedgerMode, disconnectPrisma, getPrisma } from '../lib/prisma.js';
+import { processMedia } from './media.js';
+import { processDuePeriods } from '../services/supporter.js';
 
 async function processDrmPackage(data: {
   mediaAssetId: string;
   jobId: string;
 }) {
   const db = await getPrisma();
-  await db.drmPackagingJob.update({
-    where: { id: data.jobId },
-    data: { status: 'packaging' },
-  });
-  await db.mediaAsset.update({
-    where: { id: data.mediaAssetId },
-    data: { drmStatus: 'packaging' },
-  });
-
-  // Production: invoke AWS MediaConvert / Shaka Packager + EZDRM or Axinom
-  // 1. Transcode source → CMAF/fMP4 mezzanine
-  // 2. Encrypt with AES-128-CBC (FairPlay) + AES-CTR (Widevine CENC)
-  // 3. Upload HLS + DASH manifests to S3
-  // 4. Register content key with DRM license provider
-  console.info(
-    `[drm-package] TODO: package ${data.mediaAssetId} via ${env.DRM_PROVIDER ?? 'aws_mediaconvert'}`
-  );
-
-  const contentKeyId = `kid_${data.mediaAssetId.replace(/-/g, '').slice(0, 32)}`;
-  const hlsKey = `drm/${data.mediaAssetId}/master.m3u8`;
-  const dashKey = `drm/${data.mediaAssetId}/manifest.mpd`;
-
-  await db.mediaAsset.update({
-    where: { id: data.mediaAssetId },
-    data: {
-      drmStatus: 'ready',
-      contentKeyId,
-      hlsManifestKey: hlsKey,
-      dashManifestKey: dashKey,
-      widevineReady: true,
-      fairplayReady: true,
-    },
-  });
-  await db.drmPackagingJob.update({
-    where: { id: data.jobId },
-    data: { status: 'ready', completedAt: new Date() },
-  });
+  await db.$transaction([
+    db.drmPackagingJob.update({ where: { id: data.jobId }, data: { status: 'failed', errorMessage: 'No packaging provider integrated' } }),
+    db.mediaAsset.updateMany({ where: { id: data.mediaAssetId, drmStatus: 'queued' }, data: { drmStatus: 'failed' } }),
+  ]);
 }
 
 async function processTasteSync(data: { userId: string }) {
@@ -71,7 +40,14 @@ async function main() {
     process.exit(1);
   }
 
+  await assertLedgerMode();
   const bullmq = await import('bullmq');
+  if (env.ALPHA_SANDBOX_MODE) {
+    await processDuePeriods(await getPrisma());
+    const queue = new bullmq.Queue('mintmusic', { connection: { url: env.REDIS_URL } });
+    await queue.add('supporter-settle', {}, { jobId: 'supporter-periods', repeat: { every: 60000 }, removeOnComplete: 10 });
+    await queue.close();
+  }
   const worker = new bullmq.Worker(
     'mintmusic',
     async (job) => {
@@ -85,8 +61,12 @@ async function main() {
         case 'radio-rotate':
           console.info('[radio-rotate] TODO: advance regional rotations');
           break;
+        case 'supporter-renew':
+        case 'supporter-settle':
+          await processDuePeriods(await getPrisma());
+          break;
         case 'transcode':
-          console.info('[transcode] TODO: normalize audio/video mezzanine');
+          await processMedia(job.data);
           break;
         default:
           console.warn(`Unknown job: ${job.name}`);

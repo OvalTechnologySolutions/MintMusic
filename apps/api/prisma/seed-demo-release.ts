@@ -47,7 +47,7 @@ async function main() {
       title: 'Demo Single — Stripe Test',
       description: 'Test release for MintMusic store checkout',
       genreTags: ['demo', 'indie'],
-      priceCents: 999,
+      priceCents: 25,
       currency: 'usd',
       published: true,
       publishedAt: new Date(),
