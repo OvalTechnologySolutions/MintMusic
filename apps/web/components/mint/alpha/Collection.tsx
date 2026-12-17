@@ -27,21 +27,21 @@ type Recording = CollectionItem | SavedHook;
 type Collectible = Recording | OwnedEdition;
 const layouts = ['Grid', 'Gallery', 'List'] as const;
 
-function tracksFor(item: Recording): QueueTrack[] {
-  const base = { releaseId: item.releaseId, artist: item.creatorName, coverUrl: item.coverUrl };
+export function tracksFor(item: Recording): QueueTrack[] {
+  const base = { fromCollection: true, releaseId: item.releaseId, artist: item.creatorName, coverUrl: item.coverUrl };
   if (item.tracks?.length) {
     return item.tracks.map(track => ({ ...base, title: track.title, trackId: track.id, kind: 'full' }));
   }
   return [{ ...base, title: item.title, trackId: item.trackId, kind: item.type === 'hook' ? 'hook' : 'full' }];
 }
 
-export function Collection({ items: all, player, inspect, remove }: {
+export function Collection({ items: all, player, inspect, remove, liked, setLiked }: {
+  liked: boolean; setLiked: (value: boolean) => void;
   items: Collectible[];
   player: Player;
   inspect: (edition: OwnedEdition) => void;
   remove: (hook: SavedHook) => void;
 }) {
-  const [liked, setLiked] = useState(false);
   const items = all.filter(item => ('savedAt' in item) === liked);
   const [layout, setLayout] = useState<typeof layouts[number]>('Grid');
   const [album, setAlbum] = useState<Recording>();
@@ -57,7 +57,7 @@ export function Collection({ items: all, player, inspect, remove }: {
   }
   return <>
     <div className="collection-heading">
-      <h1>Collection</h1>
+      <h2>Collection</h2>
       <div className="collection-layout" role="group" aria-label="Collection view">
         {layouts.map(name => <button key={name} aria-pressed={layout === name} onClick={() => setLayout(name)}>{name}</button>)}
       </div>

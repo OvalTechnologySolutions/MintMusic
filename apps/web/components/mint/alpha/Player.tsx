@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PlaybackTokenResponse, SavedHook } from '@mintmusic/shared';
 import { api, useData } from './client';
 
-export type Selection = { priceCents?: number; releaseId: string; title: string; trackId?: string | null; artist?: string; coverUrl?: string | null };
+export type Selection = { fromCollection?: boolean; priceCents?: number; releaseId: string; title: string; trackId?: string | null; artist?: string; coverUrl?: string | null };
 export type QueueTrack = Selection & { kind: 'hook' | 'full' };
 type Session = Selection & PlaybackTokenResponse & { kind: 'hook' | 'full' };
 
@@ -14,6 +14,8 @@ export function usePlayer() {
   const sequence = useRef(0);
   const pending = useRef<AbortController | null>(null);
   const last = useRef(0);
+  const [historyRevision, setHistoryRevision] = useState(0);
+  const reported = useRef<string | null>(null);
   const [session, setSession] = useState<Session | null>(null);
   const [playing, setPlaying] = useState(false);
   const [error, setError] = useState('');
@@ -45,7 +47,13 @@ export function usePlayer() {
     const cumulativeMs = Math.floor((audio.current?.currentTime ?? 0) * 1000);
     if (!current || cumulativeMs <= last.current) return;
     last.current = cumulativeMs;
-    void api('collection/plays', { sessionId: current.sessionId, eventId: crypto.randomUUID(), cumulativeMs }, { keepalive: true })
+    void api<{ acceptedMs: number }>('collection/plays', { sessionId: current.sessionId, eventId: crypto.randomUUID(), cumulativeMs }, { keepalive: true })
+      .then(({ acceptedMs }) => {
+        if (acceptedMs > 0 && reported.current !== current.sessionId) {
+          reported.current = current.sessionId;
+          setHistoryRevision(value => value + 1);
+        }
+      })
       .catch(() => { if (active.current === current) setError('Progress could not be recorded.'); });
   }, []);
   const stop = useCallback(() => {
@@ -165,7 +173,7 @@ export function usePlayer() {
       } else if (!radio) playQueue(queue, position + 1);
     }}
     onError={() => { if (active.current) setError('Audio unavailable. Try starting the track again.'); }} />;
-  return { player, session, playing, play, playQueue, stop, queue, position, selection, toggle, seek, radio,
+  return { player, historyRevision, session, playing, play, playQueue, stop, queue, position, selection, toggle, seek, radio,
     elapsed, duration, waiting, error, likes, like, saving };
 }
 export function wrap(index: number, length: number) {

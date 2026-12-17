@@ -7,6 +7,8 @@ import { useSession } from 'next-auth/react';
 import { formatUsdMicros, type AlphaContext, type CollectionItem, type User, type WalletDto } from '@mintmusic/shared';
 import { ArtistAccess, MerchDrop, SongDrop } from './ArtistTools';
 import { MintMusicLogo } from '../brand/MintMusicLogo';
+import { tracksFor } from './Collection';
+import { PlayerSlider, ListeningHistory } from './PlayerShelf';
 import { MintPlayer } from './Discovery';
 import { ArtistEditor } from './ArtistEditor';
 import { Discover } from './Discover';
@@ -20,7 +22,7 @@ import { Walkthrough } from './Walkthrough';
 import './alpha.css';
 
 type Context = AlphaContext & { fixture: boolean; entered: boolean; returning: boolean };
-const collectorTabs = ['Mint Player', 'Discover', 'Collection', 'Market', 'Account'] as const;
+const collectorTabs = ['Mint Player', 'Discover', 'Market', 'Account'] as const;
 const artistTabs = ['Artist Dashboard', 'Artist page', 'Drop music', 'Merch & physical', 'Account'] as const;
 type Tab = typeof collectorTabs[number] | typeof artistTabs[number];
 
@@ -60,6 +62,8 @@ function Workspace({ context, reload, plans }: { context: Context; plans: () => 
   const [artistMode, setArtistMode] = useState(false);
   const artist = approved && artistMode && !params.get('artist');
   const tabs = artist ? artistTabs : collectorTabs;
+  const [showCollection, setShowCollection] = useState(false);
+  const [liked, setLiked] = useState(false);
   const [activeTab, selectTab] = useState<Tab>('Mint Player');
   const artistId = params.get('artist');
   const tab = artistId ? 'Discover' : activeTab;
@@ -73,9 +77,11 @@ function Workspace({ context, reload, plans }: { context: Context; plans: () => 
   }
   const [tourOpen, setTourOpen] = useState(!context.walkthroughComplete);
   const touring = tourOpen && !!profile.data && !license;
-  function navigateTour(destination: Tab, artistView: boolean) {
+  const tourTab = tab === 'Mint Player' && showCollection ? 'Collection' : tab;
+  function navigateTour(destination: Tab | 'Collection', artistView: boolean) {
     setArtistMode(artistView);
-    setTab(destination);
+    setShowCollection(destination === 'Collection');
+    setTab(destination === 'Collection' ? 'Mint Player' : destination);
     setNotice('');
   }
   async function dismissTour() {
@@ -149,7 +155,7 @@ function Workspace({ context, reload, plans }: { context: Context; plans: () => 
     } catch (reason) { setError((reason as Error).message); }
     finally { setBusy(false); }
   }
-  return <div data-tour={touring ? tab : undefined} className={'alpha mint-workspace' + (tab === 'Mint Player' ? ' on-deck' : '')}><div className="mint-atmosphere mint-grain" aria-hidden />
+  return <div data-tour={touring ? tourTab : undefined} className={'alpha mint-workspace' + (tab === 'Mint Player' ? ' on-deck' : '')}><div className="mint-atmosphere mint-grain" aria-hidden />
     <header><MintMusicLogo size={32} /><small>{context.sandbox ? 'Alpha sandbox' : 'Alpha'} · {context.fixture ? 'Demo account' : context.cohort}</small>
       <div className="mint-account"><ProfileButton user={profile.data?.user} revision={revision} />
       <button onClick={() => setTab('Account')}>{wallet.data ? formatUsdMicros(wallet.data.spendingMicros) : 'Wallet'} ↗</button></div></header>
@@ -158,15 +164,20 @@ function Workspace({ context, reload, plans }: { context: Context; plans: () => 
     <nav aria-label="Main">{tabs.map(name => <button key={name} aria-current={tab === name ? 'page' : undefined}
       onClick={() => { setTab(name); setNotice(''); }}>{name}</button>)}</nav>
     {context.fixture && <p className="alpha-demo">Demo accounts · Generated audio · Test funds only</p>}
-    {touring && <Walkthrough tab={tab} approved={approved} navigate={navigateTour} dismiss={dismissTour} />}
+    {touring && <Walkthrough tab={tourTab} approved={approved} navigate={navigateTour} dismiss={dismissTour} />}
     {notice && <p role="status" className="alpha-notice">{notice}</p>}
     {wallet.error && <button onClick={wallet.retry}>Wallet unavailable · Retry</button>}
     {collection.error && <button onClick={collection.retry}>Collection unavailable · Retry</button>}
     <main>
       {license && <License key={license} releaseId={license} checkout={checkout} close={() => setLicense(null)} />}
       {tab === 'Discover' && <Discover {...{ player, revision, artistId, collect }} back={() => setTab('Discover')} />}
-      <MintPlayer visible={tab === 'Mint Player'} license={setLicense} {...{ player, collect, owned, revision }} />
-      {tab === 'Collection' && <Library {...{ player, checkout, revision }} items={collection.data?.items} />}
+      {tab === 'Mint Player' && <PlayerSlider collection={showCollection} change={setShowCollection} />}
+      <MintPlayer library={showCollection ? (liked ? player.likes.data?.items : collection.data?.items)?.flatMap(tracksFor) ?? [] : null}
+        visible={tab === 'Mint Player'} license={setLicense} {...{ player, collect, owned, revision }} />
+      {tab === 'Mint Player' && <section id="player-shelf" className="player-shelf">
+        {showCollection ? <Library {...{ player, checkout, revision, liked, setLiked }} items={collection.data?.items} /> :
+          <ListeningHistory player={player} />}
+      </section>}
       {tab === 'Market' && <Market {...{ checkout, revision }} />}
       {artist && tab === 'Artist Dashboard' && <Artist fixture={profile.data?.user.id === 'artist-lagos-alte'} pro={!context.sandbox || !!context.artistProUntil} revision={revision} plans={plans} />}
       {artist && tab === 'Artist page' && <ArtistEditor collect={collect} artistId={profile.data!.user.id} player={player}

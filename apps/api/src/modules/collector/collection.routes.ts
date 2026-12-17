@@ -88,6 +88,34 @@ const availableHook = {
   ],
 } satisfies Prisma.ReleaseWhereInput;
 
+// Use one row per listening session, not one per progress report.
+collectionRouter.get('/history', ...member, async (req, res) => {
+  const db = await getPrisma();
+  const userId = actor(req);
+  const sessions = await db.playbackSession.findMany({
+    where: { userId, lastReportedMs: { gt: 0 } },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 30,
+    select: { id: true, createdAt: true, releaseId: true, trackId: true, kind: true },
+  });
+  const releases = await db.release.findMany({
+    where: { id: { in: sessions.map(row => row.releaseId) },
+      OR: [{ published: true, creator: { creatorStatus: 'approved' } }, { purchases: { some: { collectorId: userId } } }] },
+    select: { id: true, title: true, coverUrl: true, priceCents: true, published: true, hookTrackId: true,
+      creator: { select: { name: true, creatorProfile: { select: { displayName: true } } } },
+      tracks: { select: { id: true, title: true } } },
+  });
+  const catalog = new Map(releases.map(row => [row.id, row]));
+  const items = sessions.flatMap(session => {
+    const release = catalog.get(session.releaseId);
+    if (!release || (session.kind === 'hook' && (!release.published || session.trackId !== release.hookTrackId))) return [];
+    const track = release.tracks.find(row => row.id === session.trackId);
+    if (session.trackId && !track) return [];
+    return [{ ...session, title: track?.title ?? release.title, coverUrl: release.coverUrl, priceCents: release.priceCents,
+      artist: release.creator.creatorProfile?.displayName ?? release.creator.name }];
+  });
+  res.json({ items });
+});
+
 collectionRouter.get('/hooks', async (req: AuthedRequest, res) => {
   const db = await getPrisma();
   const saved = await db.savedHook.findMany({

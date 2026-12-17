@@ -1,9 +1,9 @@
 import { useEffect } from 'react';
 
 const steps = {
-  'Mint Player': ['Welcome to mintmusic', 'Tap play to hear a hook. Swipe the cover to skip, or tap the heart to save a favorite.'],
+  'Mint Player': ['Welcome to mintmusic', 'Play a hook in Fresh Finds. Swipe to skip or tap the heart to save it. Your listening history is below the player.'],
   Discover: ['Find your sound', 'Try an artist, song, genre or city. Play a result to hear it in the same player.'],
-  Collection: ['Keep your favorites', 'Open Liked to revisit hooks. Select an album in your collection to explore its tracks.'],
+  Collection: ['Keep your favorites', 'Slide to Collection in Mint Player. Scroll below the player to explore owned music or open Liked for your saved hooks.'],
   Market: ['Explore limited editions', 'Open an edition to see its artwork, price and how many are left.'],
   'Artist Dashboard': ['Meet your Artist Dashboard', 'Review earnings and manage your press kit here. Use the switch above to return to collector view anytime.'],
   'Artist page': ['Your public page', 'Preview your page as a collector. Add links, choose which drops to show and set your hooks.'],
@@ -13,7 +13,7 @@ const steps = {
 };
 
 type Tab = keyof typeof steps;
-const listening: Tab[] = ['Mint Player', 'Discover', 'Collection', 'Market'];
+const listening: Tab[] = ['Mint Player', 'Collection', 'Discover', 'Market'];
 const creating: Tab[] = ['Artist Dashboard', 'Artist page', 'Drop music', 'Merch & physical'];
 
 export function Walkthrough({ tab, approved, navigate, dismiss }: {

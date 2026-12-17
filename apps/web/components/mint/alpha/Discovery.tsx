@@ -3,13 +3,14 @@
 import { useRef, useState } from 'react';
 import type { HookItem, SceneSummary } from '@mintmusic/shared';
 import { api, type Collect, price, useData, usePages } from './client';
-import { wrap, type Player } from './Player';
+import { wrap, type Player, type QueueTrack } from './Player';
 import { ReleaseExtras } from './ReleaseExtras';
 import { RecordCarousel } from './RecordCarousel';
 import { Glyph, PlaybackHub } from './PlaybackHub';
 import { genreName } from './catalog';
 
-export function MintPlayer({ player, collect, owned, revision, license, visible }: {
+export function MintPlayer({ player, collect, owned, revision, license, visible, library }: {
+  library: QueueTrack[] | null;
   license: (releaseId: string) => void; player: Player; collect: Collect; owned: Set<string>; revision: number; visible: boolean;
 }) {
   const [scene, setScene] = useState('');
@@ -29,9 +30,13 @@ export function MintPlayer({ player, collect, owned, revision, license, visible 
   const items = hooks.data?.items ?? [];
   const { selection, radio, position, queue } = player;
   const external = !!selection && !radio;
+  const useQueue = external && !selection.fromCollection && queue.length > 1;
   const index = external ? items.findIndex(row => row.releaseId === selection.releaseId) : radio ? position : 0;
-  const song = items[wrap(index, items.length)];
-  const label = selection ?? (visible ? song : undefined);
+  const shelf = visible ? library : null;
+  const shelfIndex = selection && shelf ? shelf.findIndex(row => row.releaseId === selection.releaseId &&
+    row.trackId == selection.trackId && row.kind === selection.kind) : 0;
+  const label = selection ?? (visible ? (shelf ? shelf[0] : items[0]) : undefined);
+  const song = shelf ? items.find(row => row.releaseId === label?.releaseId) : items[wrap(index, items.length)];
   const matched = song && song.releaseId === label?.releaseId;
   const fullAllowed = matched && (song.fullAccess !== 'locked' || owned.has(song.releaseId));
   const releaseQueue = song?.tracks?.map(track => ({
@@ -50,8 +55,15 @@ export function MintPlayer({ player, collect, owned, revision, license, visible 
     player.stop();
     set(value);
   }
+  function shelfPosition(offset: number) {
+    return wrap((shelfIndex < 0 && offset < 0 ? 0 : shelfIndex) + offset, shelf?.length ?? 0);
+  }
   function move(delta: number) {
-    if (!visible || (external && queue.length > 1)) {
+    if (shelf) {
+      if (shelf.length && (shelf.length > 1 || shelfIndex < 0 || !selection)) player.playQueue(shelf, shelfPosition(delta));
+      return;
+    }
+    if (!visible || useQueue) {
       const target = position + delta;
       if (radio || queue[target]) {
         player.playQueue(queue, target, radio);
@@ -67,7 +79,8 @@ export function MintPlayer({ player, collect, owned, revision, license, visible 
   }
   function at(offset: number) {
     if (!offset) return label;
-    if (external && queue.length > 1 && queue[position + offset]) return queue[position + offset];
+    if (shelf) return shelf.length > 1 || shelfIndex < 0 ? shelf[shelfPosition(offset)] : undefined;
+    if (useQueue && queue[position + offset]) return queue[position + offset];
     if (items.length < 2) return;
     return items[wrap(index + offset, items.length)];
   }
@@ -80,30 +93,30 @@ export function MintPlayer({ player, collect, owned, revision, license, visible 
   ] as const;
   const activeFilters = filters.filter(([, value]) => value).length;
   const metadata = matched ? [song.genre.map(genreName).join(' / '), song.city, ...song.mood].filter(Boolean).join(' · ') : '';
-  const isHook = selection?.kind !== 'full';
-  const allowSkip = radio || (visible && items.length > 0);
+  const isHook = (selection ?? shelf?.[0])?.kind !== 'full';
+  const allowSkip = shelf ? shelf.length > 1 || (shelf.length === 1 && shelfIndex < 0) : radio || (visible && items.length > 0);
   return <>
     {visible && <>
-      {!selection && (hooks.error ? <button onClick={hooks.retry}>Mint Player unavailable · Retry</button> :
+      {!selection && !shelf && (hooks.error ? <button onClick={hooks.retry}>Mint Player unavailable · Retry</button> :
         !hooks.data ? <p>Loading hooks…</p> : !song ? <p>No hooks match. Try another genre or scene in Filters.</p> : null)}
-      {label && <RecordCarousel at={at} position={external ? position : index} playing={player.playing}
+      {label && <RecordCarousel at={at} position={shelf ? shelfIndex : external ? position : index} playing={player.playing}
         mode={selection?.kind ?? 'idle'} move={move} toggle={toggle} />}
     </>}
-    {(visible || selection || player.error) && <PlaybackHub player={player} item={label} toggle={toggle}
+    {((visible && (!shelf || label)) || selection || player.error) && <PlaybackHub isHook={isHook} player={player} item={label} toggle={toggle}
       canLike={!!matched || selection?.kind === 'hook'}
       subtitle={[isHook ? '15s hook' : 'Full track', metadata].filter(Boolean).join(' · ')}
-      previous={allowSkip || position > 0 ? () => move(-1) : undefined}
-      next={allowSkip || queue[position + 1] ? () => move(1) : undefined}
+      previous={allowSkip || (!shelf && position > 0) ? () => move(-1) : undefined}
+      next={allowSkip || (!shelf && queue[position + 1]) ? () => move(1) : undefined}
       actions={<>
         {matched && isHook && fullAllowed ? <button className="full-action" onClick={() => player.play(song, 'full',
-          items.map(item => ({ ...item, kind: 'hook' })), index, true)}>Play full track</button> :
+          items.map(item => ({ ...item, kind: 'hook' })), items.indexOf(song), true)}>Play full track</button> :
           label && (cents === 0 || cents === 25) && <button className="full-action" disabled={collected}
             onClick={() => collect({ releaseId: label.releaseId, title: matched ? song.releaseTitle ?? song.title : label.title, priceCents: cents })}>
             {collected ? 'Collected' : cents ? 'Collect · ' + price(cents) : 'Collect'}
           </button>}
         {visible ? <>
-          <button className="hub-filter" aria-label="Filters" title="Filters" onClick={() => showPanel(true)}>
-            <Glyph icon="sliders" /><span>Filters</span>{activeFilters || null}</button>
+          {!shelf && <button className="hub-filter" aria-label="Filters" title="Filters" onClick={() => showPanel(true)}>
+            <Glyph icon="sliders" /><span>Filters</span>{activeFilters || null}</button>}
           {matched && <button aria-label="Song details" title="Song details" onClick={() => showPanel(false)}><Glyph icon="more" /></button>}
         </> : <button aria-label="Close player" onClick={player.stop}><Glyph icon="close" /></button>}
       </>} />}

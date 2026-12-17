@@ -415,4 +415,23 @@ describe.runIf(Boolean(database))('isolated alpha database', () => {
     await purchase('playback/sessions', { releaseId, trackId: track.id }, seller).expect(200);
     expect((await get('collection', seller)).body.items).toContainEqual(expect.objectContaining({ releaseId }));
   });
+  it('shows only the listener’s sessions with progress, newest first, once per session', async () => {
+    const history = async (user = buyer) => (await get('collection/history', user).expect(200)).body.items;
+    const start = async (body: object) => (await purchase('playback/sessions', body).expect(200)).body.sessionId;
+    const report = (sessionId: string, cumulativeMs: number) =>
+      purchase('collection/plays', { sessionId, eventId: randomUUID(), cumulativeMs }).expect(201);
+    const hook = await start({ releaseId: 'lagos-alte-0', kind: 'hook' });
+    expect(await history()).not.toContainEqual(expect.objectContaining({ id: hook }));
+    await report(hook, 100);
+    await report(hook, 200);
+    const releaseId = 'lagos-alte-album';
+    const track = await db.track.findFirstOrThrow({ where: { releaseId } });
+    const full = await start({ releaseId, trackId: track.id });
+    await report(full, 100);
+    const rows = await history();
+    expect(rows[0]).toMatchObject({ id: full, trackId: track.id, title: track.title, kind: 'full' });
+    expect(rows[1]).toMatchObject({ id: hook, kind: 'hook' });
+    expect(rows.filter((row: { id: string }) => row.id === hook)).toHaveLength(1);
+    expect(await history(seller)).not.toContainEqual(expect.objectContaining({ id: hook }));
+  });
 });

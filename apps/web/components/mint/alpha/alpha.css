@@ -213,12 +213,12 @@
 }
 .mint-workspace { padding-bottom: calc(194px + env(safe-area-inset-bottom)); }
 .mint-workspace.on-deck {
-  height: 100dvh; display: flex; flex-direction: column; padding-bottom: max(18px,env(safe-area-inset-bottom));
+  padding-bottom: max(48px,env(safe-area-inset-bottom));
 }
 .on-deck main { margin: 0; display: flex; flex-direction: column; flex: 1 0 auto; }
 .on-deck .alpha-demo { margin-bottom: 0; color: #a7b9b4; }
 .record-stage {
-  flex: 1 0 300px; display: grid; place-items: center; container-type: size; min-height: 300px;
+  flex: none; height: clamp(285px, 44dvh, 780px); display: grid; place-items: center; container-type: size; min-height: 300px;
   width: 100vw; margin-inline: calc(50% - 50vw); overflow: clip; user-select: none;
   -webkit-user-select: none; -webkit-touch-callout: none; touch-action: pan-y pinch-zoom;
 }
@@ -272,7 +272,7 @@
   background: linear-gradient(110deg,#21312ff5,#14201ffa 60%,#1c2727fa); backdrop-filter: blur(24px);
   border: 1px solid #d3f7eb24; box-shadow: inset 0 1px #fff1, 0 18px 52px #03070777; border-radius: 26px;
 }
-.on-deck .playback-hub { position: relative; bottom: auto; left: auto; width: 100%; transform: none; margin-top: auto; }
+.on-deck .playback-hub { position: sticky; top: max(8px,env(safe-area-inset-top)); bottom: auto; left: auto; width: 100%; transform: none; }
 .hub-line { display: grid; grid-template-columns: minmax(0,1fr) auto minmax(0,1fr); align-items: center; gap: 14px; }
 .hub-info,.hub-transport,.hub-tools,.hub-time,.price-lock { display: flex; align-items: center; }
 .hub-info { gap: 15px; min-width: 0; }
@@ -350,7 +350,7 @@
 
 }
 @media (max-height: 720px) {
-  .record-stage { min-height: 235px; flex-basis: 235px; }
+  .record-stage { min-height: 235px; height: 40dvh; }
   .on-deck .alpha-demo { margin-block: 2px; }
 }
 @media (max-width: 370px) {
@@ -450,7 +450,7 @@
 .alpha .tour-actions button { padding: 8px 15px; min-height: 42px; font-size: 14px; }
 .alpha .tour-actions .tour-skip { background: transparent; border-color: transparent; color: #c1d3cb; }
 [data-tour="Mint Player"] .hub-play, [data-tour="Discover"] .mint-search input,
-[data-tour="Collection"] [aria-label="Collection section"], [data-tour="Account"] .mint-avatar,
+[data-tour="Collection"] .player-slider, [data-tour="Account"] .mint-avatar,
 [data-tour="Market"] .alpha-edition:first-child, [data-tour="Artist Dashboard"] .alpha-mode button,
 [data-tour="Drop music"] main input[name=title], [data-tour="Merch & physical"] select[name=release] {
   outline: 2px solid #95ecc2;
@@ -463,7 +463,7 @@
   .alpha .tour-actions button { padding-inline: 12px; }
 }
 @media (max-height: 850px) {
-  .on-deck[data-tour] .record-stage { min-height: 210px; flex-basis: 210px; }
+  .on-deck[data-tour] .record-stage { min-height: 210px; height: 32dvh; }
 }
 
 .artist-grid {
@@ -514,3 +514,25 @@
 }
 
 .alpha .page-update { position: sticky; top: 10px; z-index: 2; background: #15352e; border-radius: 14px; padding: 10px 16px; color: #aff2d5; }
+
+
+.player-slider {
+  display: grid; grid-template-columns: 1fr 1fr; align-self: center;
+  width: min(100%, 348px); margin: 16px auto 0; padding: 4px;
+  position: relative; background: #071110a8; border: 1px solid #a8e9d12e;
+  border-radius: 99px; box-shadow: inset 0 2px 7px #0003;
+}
+.player-slider::before {
+  content: ''; position: absolute; inset: 4px auto 4px 4px; width: calc(50% - 4px);
+  background: #98e2bf; border-radius: inherit; box-shadow: 0 2px 12px #0003;
+  transition: transform .24s ease;
+}
+.player-slider[data-collection=true]::before { transform: translateX(100%); }
+.player-slider span { position: relative; line-height: 40px; text-align: center; color: #bfd1cc; font-size: 14px; font-weight: 600; }
+.player-slider[data-collection=true] span:nth-child(2), .player-slider[data-collection=false] span:first-child { color: #10261d; }
+.alpha .player-slider input[type=range] { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; cursor: pointer; opacity: 0; }
+.player-slider:has(:focus-visible) { outline: 2px solid #b5fcdc; outline-offset: 4px; }
+.player-shelf { margin-top: 22px; padding-top: 10px; border-top: 1px solid #b6ecda26; }
+.player-shelf .mint-results button { scroll-margin-top: 210px; }
+.player-shelf :focus-visible { scroll-margin-top: 210px; }
+@media (prefers-reduced-motion: reduce) { .player-slider::before { transition: none; } }

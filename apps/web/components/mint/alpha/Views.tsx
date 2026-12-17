@@ -35,7 +35,8 @@ function Edition({ item, checkout }: { item: OwnedEdition; checkout: Checkout })
   </article>;
 }
 
-export function Library({ player, checkout, revision, items }: Commerce & { player: Player; items?: CollectionItem[] }) {
+export function Library({ player, checkout, revision, items, liked, setLiked }: Commerce & {
+  liked: boolean; setLiked: (value: boolean) => void; player: Player; items?: CollectionItem[] }) {
   const owned = usePages<OwnedEdition>('market/editions/mine', revision);
   const hooks = player.likes;
   const dialog = useRef<HTMLDialogElement>(null);
@@ -43,7 +44,7 @@ export function Library({ player, checkout, revision, items }: Commerce & { play
   const licenses = usePages<LicenseSummary>('sync/licenses', revision);
   return <>
     <Status resource={owned} /><Status resource={hooks} />
-    <Collection items={[...(hooks.data?.items ?? []), ...(items ?? []), ...(owned.data?.items ?? [])]} player={player}
+    <Collection liked={liked} setLiked={setLiked} items={[...(hooks.data?.items ?? []), ...(items ?? []), ...(owned.data?.items ?? [])]} player={player}
       inspect={edition => { setSelected(edition); dialog.current?.showModal(); }}
       remove={hook => player.like(hook.releaseId, false)} />
     <dialog ref={dialog} aria-label="Edition details" onClose={() => setSelected(undefined)}>

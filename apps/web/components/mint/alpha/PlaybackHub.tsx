@@ -18,13 +18,13 @@ export function Glyph({ icon }: { icon: keyof typeof glyphs }) {
 function clock(seconds: number) {
   return Math.floor(seconds / 60) + ':' + String(Math.floor(seconds % 60)).padStart(2, '0');
 }
-export function PlaybackHub({ player, item, subtitle, actions, canLike, previous, next, toggle }: {
-  player: Player; item?: Selection; subtitle?: string; actions: ReactNode; canLike: boolean;
+export function PlaybackHub({ player, isHook, item, subtitle, actions, canLike, previous, next, toggle }: {
+  player: Player; isHook: boolean; item?: Selection; subtitle?: string; actions: ReactNode; canLike: boolean;
   previous?: () => void; next?: () => void; toggle: () => void;
 }) {
-  const { waiting, playing, elapsed, duration, selection } = player;
+  const { waiting, playing, elapsed, duration } = player;
   const liked = player.likes.data?.items.some(hook => hook.releaseId === item?.releaseId) ?? false;
-  const length = Number.isFinite(duration) && duration > 0 ? duration : selection?.kind === 'full' ? 0 : 15;
+  const length = Number.isFinite(duration) && duration > 0 ? duration : isHook ? 15 : 0;
   return <footer className="playback-hub" aria-label="Playback controls">
     {player.error && <span role="alert">{player.error}</span>}
     <div className="hub-line">
@@ -52,7 +52,7 @@ export function PlaybackHub({ player, item, subtitle, actions, canLike, previous
       <input type="range" aria-label="Seek" min="0" max={length} step=".05" value={Math.min(elapsed, length)}
         style={{ backgroundSize: (length ? Math.min(100, elapsed * 100 / length) : 0) + '% 3px, 100% 3px' }}
         disabled={!duration} onChange={event => player.seek(event.target.valueAsNumber)} />
-      <span>{clock(length)}</span>
+      <span>{length ? clock(length) : '–:––'}</span>
     </div>
   </footer>;
 }
