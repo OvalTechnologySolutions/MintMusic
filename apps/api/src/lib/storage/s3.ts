@@ -30,6 +30,8 @@ export async function storageClient() {
   const { S3Client } = await import('@aws-sdk/client-s3');
   return new S3Client({ region: env.S3_REGION, endpoint: env.S3_ENDPOINT,
     credentials: { accessKeyId: env.S3_ACCESS_KEY_ID!, secretAccessKey: env.S3_SECRET_ACCESS_KEY! },
+    // A presigned browser PUT has no body yet, so the SDK cannot compute a checksum.
+    requestChecksumCalculation: 'WHEN_REQUIRED',
     forcePathStyle: Boolean(env.S3_ENDPOINT) });
 }
 
@@ -58,9 +60,13 @@ export async function createPresignedUpload(
     throw new Error(`File exceeds max size of ${env.MEDIA_MAX_BYTES} bytes`);
   }
 
-  const ext = filename.split('.').pop()?.toLowerCase() ?? 'bin';
+  const ext = filename.match(/\.([a-z0-9]{1,8})$/i)?.[1]?.toLowerCase() ?? 'bin';
   const storageKey = `uploads/${creatorId}/${randomUUID()}.${ext}`;
 
+  return signUpload(storageKey, mimeType, byteSize);
+}
+
+export async function signUpload(storageKey: string, mimeType: string, byteSize: number): Promise<PresignedUpload> {
   // Dynamic import keeps dev usable without AWS creds until configured
   const { PutObjectCommand } = await import('@aws-sdk/client-s3');
   const { getSignedUrl } = await import('@aws-sdk/s3-request-presigner');

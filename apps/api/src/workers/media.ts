@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
-import { GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
+import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 import { env } from '../config/env.js';
 import { getPrisma } from '../lib/prisma.js';
 import { localAudioDirectory } from '../lib/storage/demo.js';
@@ -58,7 +58,11 @@ export async function processMedia({ mediaAssetId, hookRevision }: { mediaAssetI
     if (!hook) {
       const storageKey = `masters/${asset.creatorId}/${asset.id}.${asset.format}`;
       await client.send(new PutObjectCommand({ Bucket: env.S3_BUCKET, Key: storageKey, ContentType: asset.mimeType, ContentLength: file.ContentLength, Body: createReadStream(path) }));
-      await db.mediaAsset.updateMany({ where, data: { storageKey, durationMs, processingStatus: 'ready' } });
+      const saved = await db.mediaAsset.updateMany({ where, data: { storageKey, durationMs, processingStatus: 'ready' } });
+      if (saved.count && asset.storageKey.startsWith('uploads/')) {
+        await client.send(new DeleteObjectCommand({ Bucket: env.S3_BUCKET, Key: asset.storageKey }))
+          .catch(() => console.warn('Temporary upload cleanup failed', asset.id));
+      }
       return;
     }
     if (asset.hookStartMs === null || asset.hookStartMs + 15000 > durationMs) throw new Error('Bad hook offsets');

@@ -127,6 +127,12 @@ describe.runIf(Boolean(database))('isolated alpha database', () => {
     const { body } = await purchase('catalog/releases', song, artist).expect(201);
     expect(body.release).toMatchObject(song);
     const path = '/v1/catalog/releases/' + body.release.id + '/assets/cover';
+    const intent = { byteSize: 5000000, mimeType: 'image/png' };
+    await request(app).post(path + '/intent').set(headers(buyer)).send(intent).expect(403);
+    await request(app).post(path + '/intent').set(headers('artist-london-grime')).send(intent).expect(404);
+    await request(app).post(path + '/intent').set(headers(artist)).send({ ...intent, byteSize: 11000000 }).expect(413);
+    await request(app).post(path + '/intent').set(headers(artist)).send({ ...intent, mimeType: 'video/mp4' }).expect(415);
+    await request(app).post(path + '/complete').set(headers(artist)).send({ uploadId: 'invalid' }).expect(400);
     await request(app).put(path).set(headers(buyer)).type('image/png').send(Buffer.from('bad')).expect(403);
     await request(app).put(path).set(headers('artist-london-grime')).type('image/png').send(Buffer.from('bad')).expect(404);
     await request(app).put(path).set(headers(artist)).type('text/plain').send('bad').expect(415);

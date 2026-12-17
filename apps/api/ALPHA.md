@@ -38,3 +38,11 @@ The reviewer can revoke a code through `DELETE /v1/admin/alpha/invites/:id` to s
 Use Google OAuth on a hosted sandbox with `MINT_ALPHA_UI=true`, `ALPHA_SANDBOX_MODE=true`, `ALPHA_INVITE_REQUIRED=true` and local fixtures disabled. Generate the codes against that sandbox's database. Local demo Google sign-in opens a shared fixture selected by the code. Create an account for separate local test data.
 
 Free includes discovery and collecting. An artist code also enables the sandbox Artist Dashboard and press kit. It never grants human verification. Supporter Pass uses one sponsored $5.99 sandbox period with renewal disabled. Artist Pro previews the $11.99 monthly listener-demand dashboard for up to one month. Testers can open View plans in Account. Continuing with Free leaves any existing pass or trial unchanged. No live billing is enabled.
+
+## Hosted alpha uploads
+
+The Railway services `mintmusic-alpha` and `mintmusic-alpha-worker` deploy from `mm-alpha1.0` with `apps/api/Dockerfile`. The worker overrides the start command with `node apps/api/dist/workers/index.js`. Both use the isolated alpha database, private Redis URL, and private `mintmusic-alpha-media` bucket. Keep storage keys server-side. Use path-style S3 requests with the bucket endpoint and allow browser PUT from the preview origin.
+
+The artist form publishes free releases with a 15-second Discover hook. Audio uploads go directly to storage. The worker probes the original, saves the master, and extracts the selected hook. Cover art and MP4 files over 4 MiB use a draft-specific upload intent followed by a completion request. The API validates the uploaded object before attaching it to the draft. Monitor worker errors and storage use, including abandoned uploads under `uploads/` and `attachment-staging/`. Never apply expiry rules to masters, hooks or published attachments.
+
+After a deployment check `/v1/ready` and `/v1/capabilities` for sandbox mode, storage and Redis. Confirm the worker is listening, then test a short MP3 or WAV with a second listener account. A working API health check alone does not verify the queue.

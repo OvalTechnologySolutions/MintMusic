@@ -100,7 +100,7 @@ export function alphaRoute(path: string, access: 'member' | 'public' | 'artist' 
       }
       const options: RequestInit & { duplex?: 'half' } = {
         method: request.method, headers, cache: 'no-store', redirect: media ? 'manual' : 'error',
-        signal: AbortSignal.timeout(upload || media || path === 'collection/:id/download' ? 300000 : 15000),
+        signal: AbortSignal.timeout(upload || media || path === 'catalog/releases/:id/assets/:kind/complete' || path === 'collection/:id/download' ? 300000 : 15000),
       };
       if (upload) {
         options.body = request.body;

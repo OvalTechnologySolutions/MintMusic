@@ -111,7 +111,16 @@ function MediaInput({ kind }: { kind: keyof typeof uploadLimits }) {
   </>;
 }
 
-async function uploadAttachment(path: string, kind: keyof typeof uploadLimits, file: File) {
+async function uploadAttachment(path: string, kind: keyof typeof uploadLimits, file: File, fixture: boolean) {
+  if (!fixture && file.size > 4 * 1024 * 1024) {
+    const target = path + '/assets/' + kind;
+    const { uploadId, uploadUrl } = await api<{ uploadId: string; uploadUrl: string }>(target + '/intent',
+      { byteSize: file.size, mimeType: file.type });
+    const upload = await fetch(uploadUrl, { method: 'PUT', body: file, headers: { 'Content-Type': file.type } });
+    if (!upload.ok) throw new Error('Upload failed. Check your file and try again.');
+    await api(target + '/complete', { uploadId });
+    return;
+  }
   const response = await fetch('/api/' + path + '/assets/' + kind, {
     method: 'PUT', body: file, headers: { 'Content-Type': file.type },
   });
@@ -201,7 +210,7 @@ export function SongDrop({ fixture }: { fixture: boolean }) {
         const file = data.get(kind);
         if (file instanceof File && file.size) {
           setNotice(kind === 'cover' ? 'Uploading cover art…' : 'Uploading video…');
-          await uploadAttachment(path, kind, file);
+          await uploadAttachment(path, kind, file, fixture);
         }
       }
       setNotice('Publishing to Discover…');

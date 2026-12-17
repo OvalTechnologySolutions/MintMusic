@@ -7,14 +7,14 @@ import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { DeleteObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
+import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 import { uploadLimits } from '@mintmusic/shared';
-import { Router } from 'express';
+import { Router, type RequestHandler } from 'express';
 import { z } from 'zod';
 import { env, isStorageConfigured } from '../../config/env.js';
 import { AppError, ConflictError, NotFoundError, ServiceUnavailableError } from '../../lib/errors.js';
 import { getPrisma } from '../../lib/prisma.js';
-import { presignRead, storageClient } from '../../lib/storage/s3.js';
+import { presignRead, signUpload, storageClient } from '../../lib/storage/s3.js';
 import { actor, creator, id } from '../../middleware/alpha.js';
 
 const run = promisify(execFile);
@@ -47,13 +47,35 @@ async function prepareFile(kind: keyof typeof fields, file: string) {
   }
 }
 
-releaseMediaRouter.put('/catalog/releases/:id/assets/:kind', ...creator, async (req, res) => {
-  const kind = kindSchema.parse(req.params.kind);
-  const size = Number(req.headers['content-length']);
+const attachment = '/catalog/releases/:id/assets/:kind';
+const stagingKey = (creatorId: string, releaseId: string, kind: string, uploadId: string) =>
+  ['attachment-staging', creatorId, releaseId, kind, uploadId].join('/');
+function validateUpload(kind: keyof typeof fields, size: number, mime: string) {
   if (!Number.isSafeInteger(size) || size < 1 || size > uploadLimits[kind]) throw new AppError('Invalid upload size', 413);
-  if (!(kind === 'cover' ? req.is(['image/jpeg', 'image/png', 'image/webp']) : req.is('video/mp4'))) {
+  if (!(kind === 'cover' ? ['image/jpeg', 'image/png', 'image/webp'].includes(mime) : mime === 'video/mp4')) {
     throw new AppError('Unsupported file type', 415);
   }
+}
+
+// Large attachments go straight to private storage, never through a serverless request body.
+releaseMediaRouter.post(attachment + '/intent', ...creator, async (req, res) => {
+  const kind = kindSchema.parse(req.params.kind);
+  const { byteSize, mimeType } = z.object({ byteSize: z.number(), mimeType: z.string() }).strict().parse(req.body);
+  validateUpload(kind, byteSize, mimeType);
+  const releaseId = id.parse(req.params.id);
+  const db = await getPrisma();
+  const where = { id: releaseId, creatorId: actor(req), published: false, [fields[kind]]: null };
+  if (!await db.release.findFirst({ where, select: { id: true } })) throw new NotFoundError('Available draft required');
+  const uploadId = randomUUID();
+  const { uploadUrl } = await signUpload(stagingKey(actor(req), releaseId, kind, uploadId), mimeType, byteSize);
+  res.set('Cache-Control', 'no-store').json({ uploadId, uploadUrl });
+});
+
+const saveAttachment: RequestHandler = async (req, res) => {
+  const kind = kindSchema.parse(req.params.kind);
+  const staged = req.method === 'POST'
+    ? z.object({ uploadId: z.string().uuid() }).strict().parse(req.body) : null;
+  if (!staged) validateUpload(kind, Number(req.headers['content-length']), req.headers['content-type']?.split(';')[0] ?? '');
   const db = await getPrisma();
   const where = { id: id.parse(req.params.id), creatorId: actor(req), published: false, [fields[kind]]: null };
   if (!await db.release.findFirst({ where, select: { id: true } })) throw new NotFoundError('Available draft required');
@@ -62,7 +84,22 @@ releaseMediaRouter.put('/catalog/releases/:id/assets/:kind', ...creator, async (
   const temp = await mkdtemp(join(tmpdir(), 'mint-release-'));
   try {
     const input = join(temp, 'upload');
-    await pipeline(req, createWriteStream(input));
+    if (staged) {
+      if (!storage) throw new ServiceUnavailableError('Storage unavailable');
+      const source = { Bucket: env.S3_BUCKET, Key: stagingKey(where.creatorId, where.id, kind, staged.uploadId) };
+      const upload = await storage.send(new GetObjectCommand(source));
+      if (!upload.Body) throw new NotFoundError('Upload unavailable');
+      const stream = upload.Body as import('node:stream').Readable;
+      try {
+        validateUpload(kind, Number(upload.ContentLength), upload.ContentType ?? '');
+        await pipeline(stream, createWriteStream(input));
+      } finally {
+        stream.destroy();
+        await storage.send(new DeleteObjectCommand(source));
+      }
+    } else {
+      await pipeline(req, createWriteStream(input));
+    }
     const file = await prepareFile(kind, input);
     const key = randomUUID();
     const url = '/api/release-media/' + kind + '/' + key;
@@ -84,7 +121,9 @@ releaseMediaRouter.put('/catalog/releases/:id/assets/:kind', ...creator, async (
   } finally {
     await rm(temp, { recursive: true, force: true });
   }
-});
+};
+releaseMediaRouter.put(attachment, ...creator, saveAttachment);
+releaseMediaRouter.post(attachment + '/complete', ...creator, saveAttachment);
 
 releaseMediaRouter.get('/release-media/:kind/:key', async (req, res) => {
   const kind = kindSchema.parse(req.params.kind);
