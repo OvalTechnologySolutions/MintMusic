@@ -115,8 +115,8 @@ async function seed() {
     const supply = tier === 'discovery' ? 250 : 50;
     const seriesId = `alpha-${tier}`;
     await db.collectorSeries.upsert({ where: { id: seriesId }, update: {}, create: {
-      id: seriesId, releaseId: 'lagos-alte-0', tier, title: tier === 'core' ? 'Mint Core Badge' : 'Mint Discovery Badge', published: true, supply, primaryPriceCents: tier === 'discovery' ? 300 : 999,
-      perks: ['Numbered Dawn badge', 'Unlocks the limited-edition ' + (tier === 'core' ? 'Gold Mint' : 'Chrome Mint') + ' layout'], editions: { createMany: { data: Array.from({ length: supply }, (_, index) => ({ serialNumber: index + 1 })) } },
+      id: seriesId, releaseId: 'lagos-alte-0', tier, title: `Dawn ${tier}`, published: true, supply, primaryPriceCents: tier === 'discovery' ? 300 : 999,
+      perks: ['Numbered discoverer badge'], editions: { createMany: { data: Array.from({ length: supply }, (_, index) => ({ serialNumber: index + 1 })) } },
     } });
   }
   await command('alpha-seller', 'seed', 'alpha-seed-listing-v1', {}, async (tx, key) => {

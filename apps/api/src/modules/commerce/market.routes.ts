@@ -17,6 +17,17 @@ const price = z.number().int().min(300).max(2500);
 const confirmation = z.object({ expectedPriceCents: z.number().int().positive() }).strict();
 const day = 86400000;
 const publicListing = { id: true, editionId: true, priceCents: true, status: true, createdAt: true } as const;
+// Issued series are immutable. Display the current layout benefit for the two Dawn series only.
+function badgeDetails(series: { id: string; title: string; perks: string[] }) {
+  if (series.id === 'alpha-discovery') return {
+    title: 'Mint Discovery Badge', perks: ['Numbered Dawn badge', 'Unlocks the limited-edition Chrome Mint layout'],
+  };
+  if (series.id === 'alpha-core') return {
+    title: 'Mint Core Badge', perks: ['Numbered Dawn badge', 'Unlocks the limited-edition Gold Mint layout'],
+  };
+  return { title: series.title, perks: series.perks };
+}
+
 function editionDto(row: CollectorEdition, supply: number) {
   return { id: row.id, seriesId: row.seriesId, serialNumber: row.serialNumber, acquiredAt: row.acquiredAt, transferCount: row.transferCount, supply };
 }
@@ -34,7 +45,7 @@ marketRouter.get(['/market/series', '/series'], ensureDatabase, async (req, res)
   const rows = await (await getPrisma()).collectorSeries.findMany({ ...pageQuery(query), where: { published: true, releaseId: query.releaseId,
     tier: query.tier, release: { published: true, creator: { verifications: { some: { status: 'approved' } } } } },
     include: { _count: { select: { editions: { where: { ownerId: null } } } } } });
-  res.json(page(rows.map(({ _count, ...row }) => ({ ...row, available: _count.editions })), query.limit));
+  res.json(page(rows.map(({ _count, ...row }) => ({ ...row, ...badgeDetails(row), available: _count.editions })), query.limit));
 });
 
 marketRouter.post(['/market/series', '/series'], ...creator, async (req, res) => {
@@ -80,7 +91,7 @@ marketRouter.get('/market/editions/mine', ...member, async (req, res) => {
     ...pageQuery(query), where: { ownerId: actor(req) },
     include: { series: true, listings: { where: { status: 'active' }, select: { priceCents: true } } },
   });
-  res.json(page(rows.map(row => ({ ...editionDto(row, row.series.supply), title: row.series.title, perks: row.series.perks,
+  res.json(page(rows.map(row => ({ ...editionDto(row, row.series.supply), ...badgeDetails(row.series),
     tier: row.series.tier, priceCents: row.listings[0]?.priceCents ?? row.series.primaryPriceCents,
     first100: row.primaryBuyerId === actor(req) && row.serialNumber <= 100 })), query.limit));
 });

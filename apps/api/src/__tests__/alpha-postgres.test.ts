@@ -140,6 +140,16 @@ describe.runIf(Boolean(database))('isolated alpha database', () => {
     await request(app).put(path).set(headers(artist)).type('text/plain').send('bad').expect(415);
   });
 
+  it('shows layout benefits for issued Dawn badges without rewriting the original series', async () => {
+    const series = (await get('market/series')).body.items;
+    expect(series).toEqual(expect.arrayContaining([
+      expect.objectContaining({ title: 'Mint Discovery Badge', perks: expect.arrayContaining([expect.stringContaining('Chrome Mint')]) }),
+      expect.objectContaining({ title: 'Mint Core Badge', perks: expect.arrayContaining([expect.stringContaining('Gold Mint')]) }),
+    ]));
+    expect((await get('market/editions/mine', seller)).body.items[0].title).toBe('Mint Discovery Badge');
+    expect((await db.collectorSeries.findUniqueOrThrow({ where: { id: 'alpha-discovery' } })).title).toBe('Dawn discovery');
+  });
+
   it('keeps song likes private, repeatable and separate from purchases', async () => {
     const path = '/v1/collection/likes/lagos-alte-1';
     await request(app).put(path).set(headers()).expect(200);

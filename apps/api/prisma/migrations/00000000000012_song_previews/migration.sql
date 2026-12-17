@@ -14,8 +14,4 @@ ALTER TABLE saved_hooks DROP CONSTRAINT saved_hooks_pkey, ADD PRIMARY KEY (user_
 UPDATE releases r SET price_cents = 25
  FROM media_assets m WHERE m.id = r.media_asset_id AND m.is_demo AND m.storage_key LIKE 'demo/%'
  AND r.id = r.scene_slug || '-' || RIGHT(r.id, 1) AND RIGHT(r.id, 1) IN ('0','1','2') AND r.price_cents = 0;
-UPDATE collector_series SET title = 'Mint Discovery Badge', perks = ARRAY['Numbered Dawn badge', 'Unlocks the limited-edition Chrome Mint layout']
- WHERE id = 'alpha-discovery';
-UPDATE collector_series SET title = 'Mint Core Badge', perks = ARRAY['Numbered Dawn badge', 'Unlocks the limited-edition Gold Mint layout']
- WHERE id = 'alpha-core';
 COMMIT;
