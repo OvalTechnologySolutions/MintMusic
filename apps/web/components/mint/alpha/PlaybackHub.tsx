@@ -27,6 +27,7 @@ export function PlaybackHub({ player, isPreview, item, subtitle, actions, canLik
   const liked = player.likes.data?.items.some(preview => preview.releaseId === item?.releaseId && preview.trackId == item?.trackId) ?? false;
   const length = Number.isFinite(duration) && duration > 0 ? duration : isPreview ? 20 : 0;
   return <footer className="playback-hub" aria-label="Playback controls">
+    {player.needsRetry && <button onClick={player.retryPlayback}>Song collected · Retry full playback</button>}
     {player.error && <span role="alert">{player.error}</span>}
     <div className="hub-line">
       <div className="hub-info" aria-live="polite">

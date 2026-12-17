@@ -479,6 +479,19 @@ describe.runIf(Boolean(database))('isolated alpha database', () => {
     await change({ releaseId, showOnPage: true }).expect(200);
     expect(await songs()).toContainEqual(expect.objectContaining({ releaseId }));
   });
+  it('starts the next owned song while the last progress event is in flight', async () => {
+    const releaseId = 'lagos-alte-album';
+    const [first, second] = await db.track.findMany({ where: { releaseId } });
+    const start = (trackId: string) => purchase('playback/sessions', { releaseId, trackId, kind: 'full' }).expect(200);
+    const { body: { sessionId } } = await start(first.id);
+    const [progress] = await Promise.all([
+      purchase('collection/plays', { sessionId, eventId: randomUUID(), cumulativeMs: 100 }),
+      start(second.id),
+    ]);
+    // A report arriving after the next session closes the first is stale.
+    expect([201, 422]).toContain(progress.status);
+    expect(await db.playbackSession.count({ where: { userId: buyer, kind: 'full', closedAt: null } })).toBe(1);
+  });
   it('charges once per song and keeps other album tracks locked', async () => {
     const releaseId = 'lagos-alte-album';
     const path = 'drops/' + releaseId + '/purchase';

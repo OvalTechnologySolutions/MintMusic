@@ -15,7 +15,8 @@ export function usePlayer(collector = true) {
   const audio = useRef<HTMLAudioElement>(null);
   const reviewKey = useRef<string | null>(null);
   const expanding = useRef(false);
-  const retryFull = useRef<QueueTrack | null>(null);
+  const retryFull = useRef<{ song: QueueTrack; prepared?: PlaybackTokenResponse } | null>(null);
+  const [needsRetry, setNeedsRetry] = useState(false);
   const [purchased, setPurchased] = useState(new Set<string>());
   const active = useRef<Session | null>(null);
   const pending = useRef<AbortController | null>(null);
@@ -72,6 +73,7 @@ export function usePlayer(collector = true) {
     setElapsed(0);
     expanding.current = false;
     retryFull.current = null;
+    setNeedsRetry(false);
     reviewKey.current = null;
     pending.current?.abort();
     report();
@@ -106,24 +108,37 @@ export function usePlayer(collector = true) {
     const target = full.current;
     if (!source || !target || expanding.current) return;
     expanding.current = true;
+    const retry = retryFull.current;
     retryFull.current = null;
+    setNeedsRetry(false);
     cancelAdvance();
     const controller = new AbortController();
     pending.current = controller;
     const { signal } = controller;
+    let prepared = retry?.prepared;
     try {
-      const result = await api<PlaybackTokenResponse>('playback/sessions', {
-        releaseId: current.releaseId, trackId: current.trackId, kind: 'full',
-        parentPreviewSessionId: Date.parse(current.expiresAt) > Date.now() ? current.sessionId : undefined,
-      }, { signal });
-      if (signal.aborted) return;
-      await prepareContinuation(source, target, result.streamUrl, current.previewStartMs, signal);
-      if (signal.aborted) return;
+      if (prepared && !target.error && Date.parse(prepared.expiresAt) > Date.now()) {
+        // A mobile browser may require a tap. Play the buffered song directly
+        // during that gesture, accounting for any further preview playback.
+        const position = current.previewStartMs / 1000 + source.currentTime;
+        target.currentTime = position >= target.duration ? 0 : position;
+      } else {
+        prepared = undefined;
+        const result = await api<PlaybackTokenResponse>('playback/sessions', {
+          releaseId: current.releaseId, trackId: current.trackId, kind: 'full',
+          // Each preview can link to only one full session, even if its stream failed.
+          parentPreviewSessionId: !retry && Date.parse(current.expiresAt) > Date.now() ? current.sessionId : undefined,
+        }, { signal });
+        if (signal.aborted) return;
+        await prepareContinuation(source, target, result.streamUrl, current.previewStartMs, signal);
+        if (signal.aborted) return;
+        prepared = result;
+      }
       const resume = playRequested || !source.paused || source.ended;
       if (resume) await target.play();
       if (signal.aborted) return;
       report();
-      const next: Session = { ...song, ...result, kind: 'full' };
+      const next: Session = { ...song, ...prepared, kind: 'full' };
       audio.current = target;
       active.current = next;
       last.current = 0;
@@ -139,8 +154,8 @@ export function usePlayer(collector = true) {
     } catch {
       if (!signal.aborted) {
         target.pause();
-        retryFull.current = song;
-        setError('Song collected. Tap play to retry full playback.');
+        retryFull.current = { song, prepared };
+        setNeedsRetry(true);
       }
     } finally {
       if (!signal.aborted) expanding.current = false;
@@ -256,13 +271,13 @@ export function usePlayer(collector = true) {
   useEffect(() => {
     if ('mediaSession' in navigator) navigator.mediaSession.playbackState = session ? playing ? 'playing' : 'paused' : 'none';
   }, [playing, session]);
+  function retryPlayback() {
+    if (session?.kind === 'preview' && retryFull.current) void expand(session, retryFull.current.song, true);
+  }
   function toggle() {
     if (waiting) { cancelAdvance(); return; }
     if (!session && selection) { void playQueue(queue, position, radio); return; }
-    if (!playing && session?.kind === 'preview' && retryFull.current) {
-      void expand(session, retryFull.current, true);
-      return;
-    }
+    if (!playing && needsRetry) return retryPlayback();
     if (playing) audio.current?.pause();
     else void audio.current?.play().catch(() => setError('Tap play to resume.'));
   }
@@ -296,7 +311,7 @@ export function usePlayer(collector = true) {
   }
   const player = <>{deck('preview')}{deck('full')}</>;
   return { player, historyRevision, session, playing, playQueue, stop, queue, position, selection, toggle, seek, radio,
-    review, cancelReview, collected, purchased,
+    review, cancelReview, collected, purchased, needsRetry, retryPlayback,
     elapsed, duration, waiting, countdown, repeat, toggleRepeat, error, likes, like, saving };
 }
 export function wrap(index: number, length: number) {

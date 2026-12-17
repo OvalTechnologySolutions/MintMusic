@@ -56,7 +56,9 @@ export const startPlayback: RequestHandler = async (req, res) => {
     response.streamUrl = await presignRead(asset.streamKey ?? asset.storageKey, env.PLAYBACK_TOKEN_TTL_SECONDS);
   } else throw new AppError('Protected playback unavailable', 503, 'PLAYBACK_UNAVAILABLE');
   await serializable(async tx => {
-    await tx.$queryRaw`SELECT id FROM users WHERE id = ${userId} FOR UPDATE`;
+    // Serialize starts without blocking the user foreign-key check from a
+    // final progress event that already holds the previous session lock.
+    await tx.$queryRaw`SELECT id FROM users WHERE id = ${userId} FOR NO KEY UPDATE`;
     const now = new Date();
     if (input.parentPreviewSessionId) {
       const parent = await tx.playbackSession.findFirst({ where: { id: input.parentPreviewSessionId, userId, kind: 'preview', releaseId, trackId: trackId ?? null, expiresAt: { gt: now } } });
