@@ -28,3 +28,13 @@ Real uploads require S3-compatible storage, Redis and a worker with FFmpeg and F
 ## Verification
 
 Run `TEST_WITH_DB=1 npm test` with the disposable test database configured. The integration suites provision and drop isolated random schemas. Without a test database the pure and existing tests run, but database concurrency and migration coverage is skipped. No external Stripe, storage or Redis credentials are required.
+
+## Alpha access codes and plan preview
+
+Run the migrations and seed the isolated sandbox, then run `npm run alpha:codes -w @mintmusic/api` in that sandbox. The issuer defaults to the seeded `alpha-reviewer` user. Set `ALPHA_CODE_ISSUER` to use another existing issuer. Keep the output private. The command prints a listener code and an artist code with their invitation IDs and expiration dates. Only the hashes are stored. Each code accepts multiple testers for 30 days. Each new account gets its own membership until the code expires. Existing single-use invitations still work.
+
+The reviewer can revoke a code through `DELETE /v1/admin/alpha/invites/:id` to stop new enrollments. Revoke individual memberships separately to end access for enrolled testers. Generating another pair leaves earlier codes valid until expiry or revocation.
+
+Use Google OAuth on a hosted sandbox with `MINT_ALPHA_UI=true`, `ALPHA_SANDBOX_MODE=true`, `ALPHA_INVITE_REQUIRED=true` and local fixtures disabled. Generate the codes against that sandbox's database. Local demo Google sign-in opens a shared fixture selected by the code. Create an account for separate local test data.
+
+Free includes discovery and collecting. An artist code also enables the sandbox studio and press kit. It never grants human verification. Supporter Pass uses one sponsored $5.99 sandbox period with renewal disabled. Artist Pro previews the $12.00 monthly listener-demand dashboard for up to one month. Testers can open View plans in Account. Continuing with Free leaves any existing pass or trial unchanged. No live billing is enabled.

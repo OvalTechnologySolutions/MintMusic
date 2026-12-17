@@ -3,13 +3,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { License } from './License';
-import { signOut, useSession } from 'next-auth/react';
+import { useSession } from 'next-auth/react';
 import { formatUsdMicros, type AlphaContext, type CollectionItem, type User, type WalletDto } from '@mintmusic/shared';
 import { ArtistAccess, MerchDrop, SongDrop } from './Studio';
 import { MintMusicLogo } from '../brand/MintMusicLogo';
 import { MintPlayer } from './Discovery';
 import { Discover } from './Discover';
 import { ProfileButton } from './Profile';
+import { Paywall } from './Paywall';
 import { Landing } from './Landing';
 import { usePlayer } from './Player';
 import { Artist, Account, Library, Market } from './Views';
@@ -25,25 +26,30 @@ export function AlphaApp() {
   const { data, status } = useSession();
   const user = data?.user?.id ?? status;
   const identity = useData<Context>('alpha/me', user);
-  const [message, setMessage] = useState('');
+  const params = useSearchParams();
+  const [plansOpen, setPlansOpen] = useState(false);
   const context = identity.data;
   const unauthorized = identity.error instanceof ApiFailure && identity.error.status === 401;
   if (unauthorized || (context?.fixture && !context.entered)) {
     return <Landing demo={!!context?.fixture} returning={context?.returning} refresh={identity.retry} />;
   }
-  if (context?.member) return <Workspace key={user + context.activeRole} context={context} reload={identity.retry} />;
+  if (context && (!context.member || plansOpen || params.has('plans'))) {
+    function closePlans() {
+      setPlansOpen(false);
+      const url = new URL(window.location.href);
+      url.searchParams.delete('plans');
+      window.history.replaceState(null, '', url);
+    }
+    return <Paywall context={context} cancel={context.member ? closePlans : undefined}
+      refresh={() => { closePlans(); identity.retry(); }} />;
+  }
+  if (context?.member) return <Workspace key={user + context.activeRole} context={context} reload={identity.retry} plans={() => setPlansOpen(true)} />;
   return <main className="alpha mint-landing"><div><MintMusicLogo size={48} /><h1>hear it fresh</h1>
-    {identity.error ? <button onClick={identity.retry}>Connection failed · Retry</button> :
-      context ? <form onSubmit={async event => {
-        event.preventDefault();
-        try { await api('alpha/redeem', { code: new FormData(event.currentTarget).get('code') }); identity.retry(); }
-        catch (error) { setMessage((error as Error).message); }
-      }}><label>Invitation code<input name="code" required autoComplete="off" /></label><button className="primary">Join alpha</button>
-      <button type="button" onClick={() => signOut()}>Sign out</button></form> : <p>Connecting…</p>}
-    <p role="alert">{message}</p></div></main>;
+    {identity.error ? <button onClick={identity.retry}>Connection failed · Retry</button> : <p>Connecting…</p>}
+  </div></main>;
 }
 
-function Workspace({ context, reload }: { context: Context; reload: () => void }) {
+function Workspace({ context, reload, plans }: { context: Context; plans: () => void; reload: () => void }) {
   const params = useSearchParams();
   const [license, setLicense] = useState(params.get('license'));
   const profile = useData<{ user: User }>('alpha/profile');
@@ -115,13 +121,13 @@ function Workspace({ context, reload }: { context: Context; reload: () => void }
       <MintPlayer visible={tab === 'Mint Player'} license={setLicense} {...{ player, checkout, owned, revision }} />
       {tab === 'Collection' && <Library {...{ player, checkout, revision }} items={collection.data?.items} />}
       {tab === 'Market' && <Market {...{ checkout, revision }} />}
-      {artist && tab === 'Artist studio' && <Artist fixture={context.fixture} revision={revision} />}
+      {artist && tab === 'Artist studio' && <Artist fixture={profile.data?.user.id === 'artist-lagos-alte'} pro={!context.sandbox || !!context.artistProUntil} revision={revision} plans={plans} />}
       {artist && tab === 'Drop music' && <SongDrop fixture={context.fixture} />}
       {artist && tab === 'Merch & physical' && <MerchDrop />}
       {tab === 'Account' && <>
-        <Account {...{ context, reload, checkout, revision }} wallet={wallet.data} />
+        <Account {...{ context, reload, checkout, revision, plans }} wallet={wallet.data} />
         {profile.error && <button onClick={profile.retry}>Account unavailable · Retry</button>}
-        {profile.data && <ArtistAccess user={profile.data.user} fixture={context.fixture} refresh={profile.retry} />}
+        {profile.data && <ArtistAccess user={profile.data.user} refresh={profile.retry} />}
       </>}
     </main>
     {player.player}

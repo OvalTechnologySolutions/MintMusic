@@ -1048,6 +1048,8 @@ model PayoutAllocation {
 }
 
 model AlphaCohortInvite {
+  reusable Boolean @default(false)
+  artistProUntil DateTime? @map("artist_pro_until")
   id           String      @id @default(cuid())
   createdAt    DateTime    @default(now()) @map("created_at")
   tokenHash    String      @unique @map("token_hash")

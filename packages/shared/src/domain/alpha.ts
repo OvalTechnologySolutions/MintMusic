@@ -1,5 +1,8 @@
 export type AlphaRole = 'listener' | 'artist' | 'buyer';
+export type AlphaPlan = 'free' | 'supporter' | 'artist_pro';
 export interface AlphaContext {
+  artistProUntil?: string | null;
+  supporter?: boolean;
   mode: 'sandbox' | 'live';
   sandbox: boolean;
   member: boolean;
@@ -7,7 +10,7 @@ export interface AlphaContext {
   allowedRoles: AlphaRole[];
   activeRole: AlphaRole | null;
 }
-export interface RedeemInviteRequest { code: string }
+export interface RedeemInviteRequest { code: string; plan?: AlphaPlan }
 export interface AlphaInviteRequest { cohort: string; expiresAt: string; email?: string; allowedRoles?: AlphaRole[] }
 export interface AlphaInviteResponse { inviteId: string; expiresAt: string; token: string }
 export interface AlphaEventBatch {

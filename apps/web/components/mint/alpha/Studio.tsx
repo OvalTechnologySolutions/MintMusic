@@ -9,13 +9,13 @@ import { api, price, useData } from './client';
 type Release = { id: string; title: string; published: boolean; mediaAssetId: string | null; streamPolicy: string; creatorId: string };
 type Catalog = { releases: Release[] };
 
-export function ArtistAccess({ user, fixture, refresh }: { user: User; fixture: boolean; refresh: () => void }) {
+export function ArtistAccess({ user, refresh }: { user: User; refresh: () => void }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const approved = user.creatorStatus === 'approved';
   const pending = user.creatorStatus === 'pending';
-  if (approved && !fixture) return null;
+  if (approved) return null;
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -27,14 +27,6 @@ export function ArtistAccess({ user, fixture, refresh }: { user: User; fixture: 
       refresh();
     } catch (reason) { setError((reason as Error).message); }
     finally { setBusy(false); }
-  }
-
-  async function demo() {
-    setBusy(true);
-    try {
-      await api('alpha/demo-account', { account: approved ? 'return' : 'artist' });
-      window.location.reload();
-    } catch (reason) { setError((reason as Error).message); setBusy(false); }
   }
 
   return <article className="alpha-access">
@@ -57,8 +49,6 @@ export function ArtistAccess({ user, fixture, refresh }: { user: User; fixture: 
           </form>}
         </>}
     </>}
-    {fixture && <div className="alpha-offer"><small>Sandbox · Separate demo account</small>
-      <button disabled={busy} onClick={demo}>Sign in as demo {approved ? 'collector' : 'artist'}</button></div>}
     {error && <p role="alert">{error}</p>}
   </article>;
 }

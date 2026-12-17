@@ -27,7 +27,7 @@ describe('alpha web routes', () => {
     vi.stubEnv('MINT_LOCAL_FIXTURES', 'true');
     vi.stubEnv('NODE_ENV', 'development');
     vi.stubEnv('INTERNAL_API_SECRET', 'test-only');
-    const upstream = vi.fn(async () => Response.json({ mode: 'sandbox' }));
+    const upstream = vi.fn(async () => Response.json({ mode: 'sandbox', demoAccount: 'artist' }));
     vi.stubGlobal('fetch', upstream);
     const studio = alphaRoute('posts', 'artist');
     expect((await studio(command(), context)).status).toBe(403);
@@ -35,9 +35,13 @@ describe('alpha web routes', () => {
     const login = new Request(origin + '/api/alpha/demo-account', {
       method: 'POST', headers: { origin, host: '127.0.0.1:3000' }, body: JSON.stringify({ account: 'artist' }),
     });
-    const response = await alphaRoute('alpha/demo-account')(login, context);
+    expect((await alphaRoute('alpha/demo-account')(login, context)).status).toBe(400);
+    const pending = command();
+    pending.headers.set('cookie', 'mint-demo=pending');
+    expect((await alphaRoute('wallet')(pending, context)).status).toBe(403);
+    const response = await alphaRoute('alpha/redeem')(pending, context);
     const cookie = response.headers.get('set-cookie')!.split(';')[0];
-    expect(cookie).toBe('mint-demo=artist');
+    expect(cookie).toMatch(/^mint-demo=artist[.]/);
     for (const handler of [studio, alphaRoute('wallet/top-ups')]) {
       const request = command();
       request.headers.set('cookie', cookie);

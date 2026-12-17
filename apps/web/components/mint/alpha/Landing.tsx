@@ -11,7 +11,12 @@ export function Landing({ demo, returning, refresh }: { demo: boolean; returning
     setBusy(true);
     setError('');
     try {
-      if (!demo) { await signIn(account); return; }
+      if (!demo) {
+        const redirect = new URL(window.location.href);
+        redirect.searchParams.set('plans', '1');
+        await signIn(account, { redirectTo: redirect.toString() });
+        return;
+      }
       await api('alpha/demo-account', { account, name });
       refresh();
     } catch (reason) { setError((reason as Error).message); setBusy(false); }

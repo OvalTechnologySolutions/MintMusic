@@ -35,7 +35,11 @@ async function demand(db: Tx, creatorId: string, days: number) {
 }
 
 epkRouter.get('/analytics/heatmap', ...creator, async (req, res) => {
-  res.json(await demand(await getPrisma(), actor(req), period.parse(req.query).days));
+  const db = await getPrisma();
+  if (environment === 'sandbox' && !await db.alphaCohortInvite.findFirst({
+    where: { redeemedById: actor(req), revokedAt: null, expiresAt: { gt: new Date() }, artistProUntil: { gt: new Date() } },
+  })) throw new AppError('Artist Pro is required for listener demand.', 403, 'PRO_REQUIRED');
+  res.json(await demand(db, actor(req), period.parse(req.query).days));
 });
 epkRouter.get('/analytics/earnings', ...creator, async (req, res) => {
   const { days } = period.parse(req.query);

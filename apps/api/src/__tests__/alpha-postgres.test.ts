@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { PrismaClient } from '@prisma/client';
@@ -173,6 +173,34 @@ describe.runIf(Boolean(database))('isolated alpha database', () => {
     expect((await db.alphaFeedback.findUniqueOrThrow({ where: { id: report.body.id } })).message).toBe('See [redacted] and [redacted]');
     await request(app).delete(`/v1/admin/alpha/invites/${invite.body.inviteId}`).set(headers(reviewer)).expect(200);
     await get('wallet', userId).expect(403);
+  });
+  it('enrolls separate alpha accounts and enforces plan access without real payments', async () => {
+    const expiry = new Date(Date.now() + 86400000);
+    const template = async (artist: boolean) => {
+      const code = randomUUID().toUpperCase();
+      await db.alphaCohortInvite.create({ data: { issuedById: reviewer, expiresAt: expiry, cohort: 'testing', reusable: true,
+        tokenHash: createHash('sha256').update(code).digest('hex'), allowedRoles: artist ? ['artist','listener'] : ['listener'] } });
+      return code;
+    };
+    const listener = await template(false);
+    const artistCode = await template(true);
+    for (const id of ['listener1','listener2','newArtist']) {
+      await db.user.create({ data: { id, providerAccountId: id, provider: 'fixture', email: id + '@example.invalid', name: id } });
+    }
+    await purchase('alpha/redeem', { code: listener, plan: 'free' }, 'listener1').expect(200);
+    await purchase('alpha/plan', { plan: 'artist_pro' }, 'listener1').expect(403);
+    await get('catalog/releases', 'listener1').expect(403);
+    await purchase('alpha/redeem', { code: listener.toLowerCase(), plan: 'supporter' }, 'listener2').expect(200);
+    await purchase('alpha/plan', { plan: 'supporter' }, 'listener2').expect(200);
+    expect((await get('supporter/me', 'listener2')).body.subscription).toMatchObject({ status: 'active', cancelAtPeriodEnd: true });
+    expect((await get('wallet', 'listener2')).body.spendingMicros).toBe('0');
+    await purchase('alpha/redeem', { code: artistCode, plan: 'free' }, 'newArtist').expect(200);
+    await get('epks/me', 'newArtist').expect(200);
+    await get('analytics/heatmap', 'newArtist').expect(403);
+    await purchase('alpha/plan', { plan: 'artist_pro' }, 'newArtist').expect(200);
+    await get('analytics/heatmap', 'newArtist').expect(200);
+    expect((await get('alpha/me', 'newArtist')).body.artistProUntil).toBe(expiry.toISOString());
+    expect(await db.humanVerification.count({ where: { creatorId: 'newArtist' } })).toBe(0);
   });
   it('replays twenty simultaneous requests once and rejects key substitution', async () => {
     const key = randomUUID();

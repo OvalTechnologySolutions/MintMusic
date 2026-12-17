@@ -92,8 +92,8 @@ function Resale({ row, checkout }: { row: ListingDto; checkout: Checkout }) {
       details: '85% to seller · 10% artist royalty · 5% platform fee.' })}>Buy · {price(row.priceCents)}</button></div>;
 }
 
-export function Account({ context, reload, checkout, revision, wallet }: Commerce & {
-  context: AlphaContext & { fixture: boolean }; reload: () => void; wallet?: WalletDto;
+export function Account({ context, reload, checkout, revision, wallet, plans }: Commerce & {
+  context: AlphaContext & { fixture: boolean }; reload: () => void; wallet?: WalletDto; plans: () => void;
 }) {
   const history = useData<Page<WalletTransactionDto>>('wallet/transactions', revision);
   const pass = useData<SupporterStatusResponse>('supporter/me', revision);
@@ -107,7 +107,9 @@ export function Account({ context, reload, checkout, revision, wallet }: Commerc
         {history.data?.items.length === 0 && <p>No transactions yet.</p>}
         {history.data?.items.map(row => <p key={row.id}>{row.kind.replaceAll('_', ' ')} · {formatUsdMicros(row.deltaMicros)}</p>)}</details>
     </article>
-    <article><small>Supporter pass</small><h2>$5.99 per month</h2>
+    <article>{context.sandbox && <div className="alpha-row"><button onClick={plans}>View plans</button>
+      {context.artistProUntil && <small>Artist Pro until {new Date(context.artistProUntil).toLocaleDateString()}</small>}</div>}
+    <small>Supporter pass</small><h2>$5.99 per month</h2>
     <details><summary>Pass details</summary><p>70% follows your eligible listening. Cancel before renewal.</p>
       <Status resource={pass} />{pass.data && (subscription?.status === 'active' ? <>
       <p>{subscription.cancelAtPeriodEnd ? 'Ends' : 'Renews'} {new Date(subscription.periodEnd).toLocaleDateString()}</p>
@@ -134,9 +136,9 @@ export function Account({ context, reload, checkout, revision, wallet }: Commerc
     </article></div></>;
 }
 
-export function Artist({ fixture, revision }: { fixture: boolean; revision: number }) {
+export function Artist({ fixture, revision, pro, plans }: { fixture: boolean; revision: number; pro: boolean; plans: () => void }) {
   const earnings = useData<WalletEarnings>('analytics/earnings', revision);
-  const demand = useData<DemandMetrics>('analytics/heatmap', revision);
+  const demand = useData<DemandMetrics>(pro ? 'analytics/heatmap' : null, revision);
   const epk = useData<{ epk: EpkInput }>('epks/me');
   const leads = useData<Page<BookingInquiryDto>>('bookings');
   const verification = useData<{ verification: VerificationSummary | null }>('verification/me');
@@ -146,7 +148,7 @@ export function Artist({ fixture, revision }: { fixture: boolean; revision: numb
     <div className="alpha-grid"><article><small>Net earnings · 30 days</small><Status resource={earnings} />
       {earnings.data && <><h2>{formatUsdMicros(earnings.data.netMicros)}</h2>{Object.entries(earnings.data.byChannel).map(([key, amount]) =>
         <p key={key}>{key.replaceAll('_', ' ')} · {formatUsdMicros(amount!)}</p>)}</>}</article>
-    <article><small>Listener demand</small><Status resource={demand} />
+    <article><small>Listener demand</small>{pro ? <Status resource={demand} /> : <><p>See which cities are listening with Artist Pro.</p><button onClick={plans}>View plans</button></>}
       {demand.data && <><h2>{demand.data.conversions} / {demand.data.hookStarts} hooks expanded</h2>
         {demand.data.cities.map(row => <p key={row.countryCode + row.city}>{row.city}, {row.countryCode} · {row.listeners} listeners</p>)}<p>Cities with fewer than five listeners are hidden.</p></>}</article>
     <article><small>Human verification</small><Status resource={verification} /><h2>{verification.data?.verification?.status ?? 'Not submitted'}</h2>

@@ -12,6 +12,7 @@
     "db:push": "prisma migrate deploy",
     "db:deploy": "prisma migrate deploy",
     "db:seed-alpha": "tsx prisma/seed-alpha.ts",
+    "alpha:codes": "tsx prisma/alpha-codes.ts",
     "db:reconcile": "tsx src/workers/reconciliation.ts",
     "supporter:settle": "tsx src/workers/settlement.ts",
     "db:seed": "tsx prisma/seed.ts",

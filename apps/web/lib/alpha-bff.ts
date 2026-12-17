@@ -1,4 +1,5 @@
 import 'server-only';
+import { createHmac } from 'node:crypto';
 import { localAudioLimit, uploadLimits } from '@mintmusic/shared';
 import { auth } from '../auth';
 import { webConfig } from './config';
@@ -37,7 +38,12 @@ export function alphaRoute(path: string, access: 'member' | 'public' | 'artist' 
     try {
       let fixture = false;
       const cookies = request.headers.get('cookie')?.split(/;\s*/) ?? [];
-      const demo = cookies.find(value => value.startsWith('mint-demo='))?.slice(10);
+      const cookie = cookies.find(value => value.startsWith('mint-demo='))?.slice(10);
+      const secret = process.env.INTERNAL_API_SECRET;
+      const attributes = '; HttpOnly; SameSite=Strict; Path=/api';
+      const signed = (account: string) => account + '.' + createHmac('sha256', secret!).update('demo:' + account).digest('base64url');
+      const demo = secret && cookie === signed('artist') ? 'artist' : secret && cookie === signed('collector') ? 'collector' :
+        cookie === 'pending' || cookie === 'personal' ? cookie : 'out';
       const saved = cookies.find(value => /^mint-collector=demo-[a-f0-9]{48}$/.test(value))?.slice(15);
       if (access !== 'public') {
         const local = process.env.NODE_ENV === 'development' && process.env.MINT_ALPHA_UI === 'true' && process.env.MINT_LOCAL_FIXTURES === 'true'
@@ -48,12 +54,20 @@ export function alphaRoute(path: string, access: 'member' | 'public' | 'artist' 
           const capabilities = await fetch(base + '/v1/capabilities', { cache: 'no-store' });
           if (!capabilities.ok || (await capabilities.json()).mode !== 'sandbox') return failure(403, 'FORBIDDEN', 'Sandbox required');
           fixture = true;
+          if (path === 'alpha/me' && (demo === 'out' || demo === 'pending')) {
+            return Response.json({ member: false, sandbox: true, mode: 'sandbox', allowedRoles: [], activeRole: null, cohort: null },
+              { headers: { 'Cache-Control': 'no-store', 'X-Mint-Fixture': 'true', 'X-Mint-Entered': String(demo === 'pending'),
+                'X-Mint-Returning': String(!!saved) } });
+          }
+          if (path !== 'alpha/demo-account' && (demo === 'out' || (demo === 'personal' && !saved) || (demo === 'pending' && path !== 'alpha/redeem'))) {
+            return failure(403, 'ALPHA_ACCESS_REQUIRED', 'Enter your alpha code to continue.');
+          }
+          if (demo === 'pending') headers.set('X-Mint-Demo-Login', 'true');
           const artist = demo === 'artist';
           userId = artist ? 'artist-lagos-alte' : demo === 'personal' && saved ? saved : 'alpha-buyer';
-          if (access === 'artist' && !artist) return failure(403, 'FORBIDDEN', 'Artist account required');
+          if (access === 'artist' && !artist && demo !== 'personal') return failure(403, 'FORBIDDEN', 'Artist account required');
         } else userId = (await auth())?.user?.id;
         if (!userId) return failure(401, 'UNAUTHORIZED', 'Sign in to continue');
-        const secret = process.env.INTERNAL_API_SECRET;
         if (!secret) return failure(503, 'NOT_CONFIGURED', 'API authentication unavailable');
         headers.set('X-Internal-Secret', secret);
         headers.set('X-User-Id', userId);
@@ -61,9 +75,8 @@ export function alphaRoute(path: string, access: 'member' | 'public' | 'artist' 
       if (path === 'alpha/demo-account') {
         if (!fixture || !mutation) return failure(404, 'NOT_FOUND', 'Demo unavailable');
         const { account, name } = await request.json();
-        if (!['artist', 'collector', 'create', 'personal', 'return', 'logout'].includes(account)) return failure(400, 'INVALID_ACCOUNT', 'Invalid demo account');
+        if (!['collector', 'create', 'personal', 'logout'].includes(account)) return failure(400, 'INVALID_ACCOUNT', 'Invalid demo account');
         const response = new Headers({ 'Cache-Control': 'no-store' });
-        const attributes = '; HttpOnly; SameSite=Strict; Path=/api';
         if (account === 'create') {
           headers.set('X-User-Id', 'alpha-buyer');
           const created = await fetch(base + '/v1/alpha/demo-register', {
@@ -73,11 +86,9 @@ export function alphaRoute(path: string, access: 'member' | 'public' | 'artist' 
           const { userId } = await created.json();
           response.append('Set-Cookie', 'mint-collector=' + userId + attributes + '; Max-Age=2592000');
         }
-        const resume = account === 'personal' || (account === 'return' && cookies.includes('mint-return=personal'));
-        const next = account === 'create' || (resume && saved) ? 'personal' :
-          account === 'artist' ? 'artist' : account === 'logout' ? 'out' : 'collector';
+        const next = account === 'create' || (account === 'personal' && saved) ? 'personal' :
+          account === 'logout' ? 'out' : 'pending';
         response.append('Set-Cookie', 'mint-demo=' + next + attributes);
-        if (account === 'artist') response.append('Set-Cookie', 'mint-return=' + (demo === 'personal' ? 'personal' : 'collector') + attributes);
         return Response.json({ account }, { headers: response });
       }
       const options: RequestInit & { duplex?: 'half' } = {
@@ -90,6 +101,11 @@ export function alphaRoute(path: string, access: 'member' | 'public' | 'artist' 
       } else if (mutation) options.body = await request.text();
       const upstream = await fetch(base + '/v1/' + target + url.search, options);
       const responseHeaders = new Headers({ 'Cache-Control': 'private, no-store' });
+      if (fixture && demo === 'pending' && path === 'alpha/redeem' && upstream.ok) {
+        const { demoAccount } = await upstream.clone().json();
+        if (demoAccount !== 'artist' && demoAccount !== 'collector') return failure(403, 'INVALID_ACCOUNT', 'Invalid demo account');
+        responseHeaders.set('Set-Cookie', 'mint-demo=' + signed(demoAccount) + attributes);
+      }
       if (media) {
         responseHeaders.set('X-Content-Type-Options', 'nosniff');
         for (const name of ['location', 'accept-ranges', 'content-range', 'content-length']) {
