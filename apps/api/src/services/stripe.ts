@@ -155,7 +155,7 @@ export async function createReleaseCheckout(
   const db = await getPrisma();
 
   const release = await db.release.findFirst({
-    where: { id: releaseId, published: true, offerType: 'standard' },
+    where: { id: releaseId, published: true, offerType: 'standard', tracks: { none: {} } },
     include: { creator: true },
   });
   if (!release) throw new Error('Release not found');
@@ -166,7 +166,8 @@ export async function createReleaseCheckout(
 
   const existing = await db.purchase.findUnique({
     where: {
-      collectorId_releaseId: {
+      collectorId_releaseId_songKey: {
+        songKey: '',
         collectorId: collectorUserId,
         releaseId,
       },
@@ -251,7 +252,8 @@ async function recordReleasePurchase(session: Stripe.Checkout.Session): Promise<
 
   await db.purchase.upsert({
     where: {
-      collectorId_releaseId: {
+      collectorId_releaseId_songKey: {
+        songKey: '',
         collectorId: collectorUserId,
         releaseId,
       },

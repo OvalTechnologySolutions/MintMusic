@@ -2,7 +2,7 @@ import { MerchIcon } from './Merch';
 import { SendGift } from './Gifts';
 import { useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { api, replacePageOption, useData, type Collect } from './client';
+import { api, replacePageOption, useData } from './client';
 import { ArtistIcon, PublicArtist, type ArtistInfo, type Drop } from './Discover';
 import { thumbnail } from './Profile';
 import { PREVIEW_MS } from '@mintmusic/shared';
@@ -14,7 +14,7 @@ type Release = Song & { showOnPage: boolean; tracks: Song[]; featuredTrackId: st
 type Defaults = Pick<ArtistInfo, 'links' | 'photo' | 'bio'>;
 type Inventory = { defaults: Defaults | null; hasPublicProfile: boolean; releases: Release[]; posts: (Drop & { showOnPage: boolean })[] };
 
-export function ArtistEditor({ artistId, player, refresh, collect }: { collect: Collect; artistId: string; player: Player; refresh: () => void }) {
+export function ArtistEditor({ artistId, player, refresh }: { artistId: string; player: Player; refresh: () => void }) {
   const profile = useData<ArtistInfo>('artist-pages/' + encodeURIComponent(artistId));
   const inventory = useData<Inventory>('artist-page');
   const [opened, setOpened] = useState<string[]>([]);
@@ -61,7 +61,7 @@ export function ArtistEditor({ artistId, player, refresh, collect }: { collect: 
     <div className="collection-heading"><h1>Artist page</h1>
       <button disabled={busy} onClick={() => replacePageOption('preview', preview ? null : 'artist')}>{preview ? 'Back to editor' : 'Collector preview'}</button>
     </div>
-    {preview && <PublicArtist collect={collect} artistId={artistId} player={player} revision={0} />}
+    {preview && <PublicArtist artistId={artistId} player={player} revision={0} />}
     <dialog ref={modal} aria-label="Song preview" onClose={() => clip.current?.pause()}>
       <small>20-second preview</small><h2>{clipTitle}</h2>
       <audio controls ref={clip} style={{ maxWidth: '100%' }} />

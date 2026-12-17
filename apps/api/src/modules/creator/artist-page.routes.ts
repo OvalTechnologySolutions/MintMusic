@@ -87,13 +87,13 @@ artistPageRouter.get('/artist-page/songs', ...creator, async (req, res) => {
   const db = await getPrisma();
   const releases = await db.release.findMany({
     where: { creatorId: actor(req), published: true }, orderBy: { publishedAt: 'desc' },
-    select: { id: true, title: true, mediaAssetId: true, purchases: { select: { collectorId: true } }, _count: { select: { likedSongs: true, purchases: true, downloads: true } },
+    select: { id: true, title: true, mediaAssetId: true, purchases: { select: { collectorId: true, songKey: true } }, _count: { select: { likedSongs: true, purchases: true, downloads: true } },
       tracks: { orderBy: { trackNumber: 'asc' }, select: { id: true, title: true,
         gifts: { where: { claimedById: { not: null } }, select: { claimedById: true } }, _count: { select: { saves: true, downloads: true } } } } },
   });
   res.json({ songs: releases.flatMap(row => row.tracks.length ? row.tracks.map(track => ({
     id: track.id, title: track.title, release: row.title, saves: track._count.saves,
-    collects: new Set([...row.purchases.map(p => p.collectorId), ...track.gifts.map(g => g.claimedById)]).size, downloads: track._count.downloads,
+    collects: new Set([...row.purchases.filter(p => !p.songKey || p.songKey === track.id).map(p => p.collectorId), ...track.gifts.map(g => g.claimedById)]).size, downloads: track._count.downloads,
   })) : row.mediaAssetId ? [{ id: row.id, title: row.title, release: '', saves: row._count.likedSongs,
     collects: row._count.purchases, downloads: row._count.downloads }] : []) });
 });

@@ -89,10 +89,9 @@ describe.runIf(Boolean(database))('isolated alpha database', () => {
     expect(preview).toMatchObject({ releaseType: type, releaseTitle: data.title, title: 'Song 2', coverUrl: data.coverUrl });
     expect(preview.tracks).toHaveLength(2);
     await purchase('playback/sessions', { releaseId: release.id, trackId: preview.tracks[0].id, kind: 'full' }).expect(403);
-    await request(app).put('/v1/collection/' + release.id + '/free').set(headers()).send({}).expect(200);
-    for (const track of preview.tracks) {
-      await purchase('playback/sessions', { releaseId: release.id, trackId: track.id, kind: 'full' }).expect(200);
-    }
+    expect(preview.priceCents).toBe(25);
+    await request(app).put('/v1/collection/' + release.id + '/free').set(headers()).send({}).expect(404);
+    await purchase('drops/' + release.id + '/purchase').expect(400);
   });
 
   it('downloads only purchased recordings and reports explicit gifts', async () => {
@@ -127,7 +126,7 @@ describe.runIf(Boolean(database))('isolated alpha database', () => {
       appleMusicUrl: 'https://music.apple.com/us/album/123', soundcloudUrl: 'https://soundcloud.com/artist/song' };
     await purchase('catalog/releases', { ...song, spotifyUrl: 'https://open.spotify.com.invalid/track' }, artist).expect(400);
     const { body } = await purchase('catalog/releases', song, artist).expect(201);
-    expect(body.release).toMatchObject(song);
+    expect(body.release).toMatchObject({ ...song, priceCents: 25 });
     const path = '/v1/catalog/releases/' + body.release.id + '/assets/cover';
     const intent = { byteSize: 5000000, mimeType: 'image/png' };
     await request(app).post(path + '/intent').set(headers(buyer)).send(intent).expect(403);
@@ -290,6 +289,7 @@ describe.runIf(Boolean(database))('isolated alpha database', () => {
     await purchase('playback/sessions', { releaseId, kind: 'full' }).expect(403);
     await request(app).put('/v1/collection/' + releaseId + '/free').set(headers()).send({}).expect(404);
     await purchase('drops/' + releaseId + '/buy').expect(201);
+    expect(preview.body.previewStartMs).toBe(40000);
     const full = await purchase('playback/sessions', { releaseId, kind: 'full', parentPreviewSessionId: preview.body.sessionId }).expect(200);
     const sessionId = full.body.sessionId;
     const payload = { sessionId, eventId: randomUUID(), cumulativeMs: 60000 };
@@ -343,6 +343,26 @@ describe.runIf(Boolean(database))('isolated alpha database', () => {
     const results = await Promise.all([purchase('series/alpha-core/buy', { expectedPriceCents: 999 }, userId), purchase('supporter/subscribe', {}, userId)]);
     expect(results.map(result => result.status).sort()).toEqual([201,402]);
     expect(['10000','4010000']).toContain((await get('wallet', userId)).body.spendingMicros);
+  });
+  it('lets approved artists sell standard alpha songs while verification is pending', async () => {
+    const creatorId = 'alpha-pending';
+    const asset = await db.mediaAsset.create({ data: {
+      creatorId, filename: 'single.wav', mimeType: 'audio/wav', format: 'wav', processingStatus: 'ready',
+      isDemo: true, byteSize: 640044n, durationMs: 20000, storageKey: 'demo/single.wav',
+    } });
+    const { body: { release } } = await purchase('catalog/releases', {
+      title: 'Single', type: 'single', mediaAssetId: asset.id, priceCents: 500,
+    }, creatorId).expect(201);
+    expect(release.priceCents).toBe(25);
+    const path = '/v1/catalog/releases/' + release.id;
+    await request(app).patch(path + '/publish').set(headers(creatorId)).send({}).expect(403);
+    await request(app).put(path + '/rights').set(headers(creatorId)).send({
+      attested: true, termsVersion: 'alpha-1', splits: [{ beneficiaryId: creatorId, shareBps: 10000 }],
+    }).expect(200);
+    await request(app).patch(path + '/publish').set(headers(creatorId)).send({}).expect(200);
+    await request(app).patch(path + '/discovery').set(headers(creatorId)).send({ syncEnabled: true, syncTiers: ['creator'] }).expect(403);
+    await purchase('drops/' + release.id + '/purchase', { priceCents: 0 }).expect(400);
+    await purchase('drops/' + release.id + '/purchase').expect(201);
   });
   it('delivers anonymized city metrics, private booking leads and reviewer-only verification', async () => {
     const epk = await request(app).get('/v1/epks/lagos-alte').expect(200);
@@ -459,20 +479,36 @@ describe.runIf(Boolean(database))('isolated alpha database', () => {
     await change({ releaseId, showOnPage: true }).expect(200);
     expect(await songs()).toContainEqual(expect.objectContaining({ releaseId }));
   });
-  it('collects a free release once without spending and keeps paid drops out of free claims', async () => {
+  it('charges once per song and keeps other album tracks locked', async () => {
     const releaseId = 'lagos-alte-album';
-    const claim = (release: string) => request(app).put('/v1/collection/' + release + '/free').set(headers(seller)).send({});
-    const before = (await get('wallet', seller)).body.spendingMicros;
-    await claim('lagos-alte-drop').expect(404);
-    await purchase('drops/' + releaseId + '/purchase', {}, seller).expect(404);
-    await claim(releaseId).expect(200);
-    await claim(releaseId).expect(200);
-    expect((await get('wallet', seller)).body.spendingMicros).toBe(before);
-    const rows = await db.purchase.findMany({ where: { collectorId: seller, releaseId } });
-    expect(rows).toMatchObject([{ amountCents: 0, walletTransactionId: null }]);
-    const track = await db.track.findFirstOrThrow({ where: { releaseId } });
+    const path = 'drops/' + releaseId + '/purchase';
+    const [track, other] = await db.track.findMany({ where: { releaseId } });
+    const balance = async () => BigInt((await get('wallet', seller)).body.spendingMicros);
+    const before = await balance();
+    const key = randomUUID();
+    await purchase(path, {}, seller).expect(400);
+    await purchase(path, { trackId: 'wrong' }, seller).expect(400);
+    await purchase(path, { trackId: track.id }, buyer).expect(409); // prior whole album
+    await purchase(path, { trackId: track.id }, seller, key).expect(201);
+    await purchase(path, { trackId: track.id }, seller, key).expect(201);
+    await purchase(path, { trackId: other.id }, seller, key).expect(409);
+    await purchase(path, { trackId: track.id }, seller).expect(409);
+    expect(await balance()).toBe(before - 250000n);
     await purchase('playback/sessions', { releaseId, trackId: track.id }, seller).expect(200);
-    expect((await get('collection', seller)).body.items).toContainEqual(expect.objectContaining({ releaseId }));
+    await purchase('playback/sessions', { releaseId, trackId: other.id }, seller).expect(403);
+    await get('collection/' + releaseId + '/download?trackId=' + other.id, seller).expect(404);
+    await get('collection/' + releaseId + '/download?trackId=' + track.id, seller).expect(200);
+    expect((await get('collection/check/' + releaseId + '?trackId=' + track.id, seller)).body.owned).toBe(true);
+    expect((await get('collection/check/' + releaseId + '?trackId=' + other.id, seller)).body.owned).toBe(false);
+    expect((await get('collection/check/' + releaseId, seller)).body.owned).toBe(false);
+    const items = (await get('collection', seller)).body.items;
+    expect(items).toContainEqual(expect.objectContaining({ releaseId, trackId: track.id, priceCents: 25 }));
+    expect(items).not.toContainEqual(expect.objectContaining({ releaseId, trackId: other.id }));
+    const songs = (await get('previews?limit=50', seller)).body.items;
+    expect(songs).toContainEqual(expect.objectContaining({ trackId: track.id, fullAccess: 'owned' }));
+    expect(songs).toContainEqual(expect.objectContaining({ trackId: other.id, fullAccess: 'locked' }));
+    await purchase(path, { trackId: other.id }, seller).expect(201);
+    expect(await balance()).toBe(before - 500000n);
   });
   it('shows distinct full recordings only, newest play first', async () => {
     const history = async (user = buyer) => (await get('collection/history', user).expect(200)).body.items;
@@ -563,6 +599,7 @@ describe.runIf(Boolean(database))('isolated alpha database', () => {
     const { code } = (await purchase('gifts', { releaseId, trackId: track.id }, artist).expect(201)).body;
     await purchase('gifts/claim', { code }, 'creators').expect(200);
     expect((await get('collection','creators')).body.items[0]).toMatchObject({ trackId: track.id, gifted: true });
+    await purchase('drops/' + releaseId + '/purchase', { trackId: track.id }, 'creators').expect(409);
     await purchase('playback/sessions', { releaseId, trackId: track.id }, 'creators').expect(200);
     await purchase('playback/sessions', { releaseId, trackId: other.id }, 'creators').expect(403);
     await get('collection/' + releaseId + '/download?trackId=' + other.id, 'creators').expect(404);

@@ -2,16 +2,22 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PlaybackTokenResponse, LikedSong } from '@mintmusic/shared';
-import { api, useData } from './client';
+import { api, songKey, useData, type Song } from './client';
+import { listenedMs, prepareContinuation } from './continuation';
 
-export type Selection = { fromCollection?: boolean; priceCents?: number; releaseId: string; title: string; trackId?: string | null; artist?: string; coverUrl?: string | null };
+export type Selection = Song & { fromCollection?: boolean; priceCents?: number; artist?: string; coverUrl?: string | null };
 export type QueueTrack = Selection & { kind: 'preview' | 'full' };
-type Session = Selection & PlaybackTokenResponse & { kind: 'preview' | 'full' };
+type Session = QueueTrack & PlaybackTokenResponse;
 
 export function usePlayer(collector = true) {
+  const preview = useRef<HTMLAudioElement>(null);
+  const full = useRef<HTMLAudioElement>(null);
   const audio = useRef<HTMLAudioElement>(null);
+  const reviewKey = useRef<string | null>(null);
+  const expanding = useRef(false);
+  const retryFull = useRef<QueueTrack | null>(null);
+  const [purchased, setPurchased] = useState(new Set<string>());
   const active = useRef<Session | null>(null);
-  const sequence = useRef(0);
   const pending = useRef<AbortController | null>(null);
   const last = useRef(0);
   const [historyRevision, setHistoryRevision] = useState(0);
@@ -46,7 +52,7 @@ export function usePlayer(collector = true) {
   }, []);
   const report = useCallback(() => {
     const current = active.current;
-    const cumulativeMs = Math.floor((audio.current?.currentTime ?? 0) * 1000);
+    const cumulativeMs = audio.current ? listenedMs(audio.current) : 0;
     if (!collector || !current || cumulativeMs <= last.current) return;
     last.current = cumulativeMs;
     void api<{ acceptedMs: number }>('collection/plays', { sessionId: current.sessionId, eventId: crypto.randomUUID(), cumulativeMs }, { keepalive: true })
@@ -64,61 +70,163 @@ export function usePlayer(collector = true) {
     setRadio(false);
     setDuration(0);
     setElapsed(0);
-    sequence.current++;
+    expanding.current = false;
+    retryFull.current = null;
+    reviewKey.current = null;
     pending.current?.abort();
     report();
     active.current = null;
     last.current = 0;
-    audio.current?.pause();
-    audio.current?.removeAttribute('src');
-    audio.current?.load();
+    audio.current = null;
+    for (const element of [preview.current, full.current]) {
+      if (!element?.hasAttribute('src')) continue;
+      element.pause();
+      element.removeAttribute('src');
+      element.load();
+    }
     setPlaying(false);
     setSession(null);
     setQueue([]);
     setError('');
   }, [cancelAdvance, report]);
   useEffect(() => {
-    const element = audio.current;
+    const elements = [preview.current, full.current];
     const interval = setInterval(report, 5000);
     window.addEventListener('pagehide', report);
     return () => {
       pending.current?.abort();
       window.clearTimeout(timer.current);
-      element?.pause();
+      elements.forEach(element => element?.pause());
       clearInterval(interval);
       window.removeEventListener('pagehide', report);
     };
   }, [report]);
-  const play = useCallback(async (song: Selection, kind: Session['kind'], tracks: QueueTrack[] = [], index = 0, loop = false) => {
-    const previous = active.current;
-    const parentPreviewSessionId = kind === 'full' && previous?.kind === 'preview' && previous.releaseId === song.releaseId
-      && previous.trackId === song.trackId ? previous.sessionId : undefined;
-    stop();
-    setSelection({ ...song, kind });
-    setRadio(loop);
-    setQueue(tracks);
-    setPosition(index);
-    const token = sequence.current;
+  const expand = useCallback(async (current: Session, song: QueueTrack, playRequested = false) => {
+    const source = preview.current;
+    const target = full.current;
+    if (!source || !target || expanding.current) return;
+    expanding.current = true;
+    retryFull.current = null;
+    cancelAdvance();
     const controller = new AbortController();
     pending.current = controller;
+    const { signal } = controller;
     try {
       const result = await api<PlaybackTokenResponse>('playback/sessions', {
-        releaseId: song.releaseId, trackId: song.trackId, kind, parentPreviewSessionId,
+        releaseId: current.releaseId, trackId: current.trackId, kind: 'full',
+        parentPreviewSessionId: Date.parse(current.expiresAt) > Date.now() ? current.sessionId : undefined,
+      }, { signal });
+      if (signal.aborted) return;
+      await prepareContinuation(source, target, result.streamUrl, current.previewStartMs, signal);
+      if (signal.aborted) return;
+      const resume = playRequested || !source.paused || source.ended;
+      if (resume) await target.play();
+      if (signal.aborted) return;
+      report();
+      const next: Session = { ...song, ...result, kind: 'full' };
+      audio.current = target;
+      active.current = next;
+      last.current = 0;
+      source.pause();
+      source.removeAttribute('src');
+      source.load();
+      setSelection({ ...song, kind: 'full' });
+      setSession(next);
+      setPlaying(!target.paused);
+      setDuration(target.duration);
+      setElapsed(target.currentTime);
+      setError('');
+    } catch {
+      if (!signal.aborted) {
+        target.pause();
+        retryFull.current = song;
+        setError('Song collected. Tap play to retry full playback.');
+      }
+    } finally {
+      if (!signal.aborted) expanding.current = false;
+    }
+  }, [cancelAdvance, report]);
+
+  const playQueue = useCallback(async (tracks: QueueTrack[], index: number, loop = false) => {
+    const position = loop ? wrap(index, tracks.length) : index;
+    const song = tracks[position];
+    if (!song) return;
+    // Saved likes always start as previews, including after a purchase.
+    const kind = !song.fromCollection && purchased.has(songKey(song)) ? 'full' : song.kind;
+    const previous = active.current;
+    const continuing = previous && kind === 'full' && songKey(previous) === songKey(song) && !audio.current?.error &&
+      (previous.kind === 'preview' || !audio.current?.ended);
+    if (!continuing) stop();
+    setRadio(loop);
+    setQueue(tracks);
+    setPosition(position);
+    if (continuing) {
+      if (previous.kind === 'preview') return expand(previous, song, true);
+      setSelection({ ...song, kind });
+      if (audio.current?.paused) await audio.current.play().catch(() => setError('Tap play to resume.'));
+      return;
+    }
+    setSelection({ ...song, kind });
+    const controller = new AbortController();
+    pending.current = controller;
+    const element = kind === 'full' ? full.current : preview.current;
+    if (!element) return;
+    try {
+      const result = await api<PlaybackTokenResponse>('playback/sessions', {
+        releaseId: song.releaseId, trackId: song.trackId, kind,
       }, { signal: controller.signal });
-      if (controller.signal.aborted || !audio.current || sequence.current !== token) return;
+      if (controller.signal.aborted) return;
       const next = { ...song, ...result, kind };
+      audio.current = element;
       active.current = next;
       setSession(next);
-      audio.current.src = result.streamUrl;
-      await audio.current.play();
+      element.src = result.streamUrl;
+      await element.play();
     } catch (reason) {
-      if (!controller.signal.aborted && token === sequence.current) setError(reason instanceof DOMException ? 'Press play in the player to start audio.' : (reason as Error).message);
+      if (!controller.signal.aborted) setError(reason instanceof DOMException ? 'Press play in the player to start audio.' : (reason as Error).message);
     }
-  }, [stop]);
-  const playQueue = useCallback((tracks: QueueTrack[], index: number, loop = false) => {
-    const track = tracks[loop ? wrap(index, tracks.length) : index];
-    if (track) void play(track, track.kind, tracks, index, loop);
-  }, [play]);
+  }, [expand, purchased, stop]);
+
+  function ended() {
+    const current = active.current;
+    if (!current) return;
+    report();
+    setPlaying(false);
+    if (current.kind === 'preview') {
+      if (retryFull.current || expanding.current || reviewKey.current === songKey(current) || (!radio && !queue[position + 1])) return;
+      const deadline = Date.now() + 3000;
+      const tick = () => {
+        if (active.current !== current) return;
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) { void playQueue(queue, position + 1, radio); return; }
+        setCountdown(Math.ceil(remaining / 1000));
+        timer.current = window.setTimeout(tick, Math.min(1000, remaining));
+      };
+      tick();
+    } else void playQueue(queue, position + 1, radio);
+  }
+  function review(song: Song) {
+    reviewKey.current = songKey(song);
+    if (active.current && songKey(active.current) === reviewKey.current) cancelAdvance();
+  }
+  function cancelReview() {
+    const key = reviewKey.current;
+    reviewKey.current = null;
+    if (key && active.current && songKey(active.current) === key && audio.current?.ended) ended();
+  }
+  function collected(song: Song) {
+    const key = songKey(song);
+    setPurchased(keys => new Set(keys).add(key));
+    if (reviewKey.current !== key) return;
+    reviewKey.current = null;
+    const current = active.current;
+    if (current?.kind === 'preview' && songKey(current) === key && selection) {
+      void expand(current, selection);
+    } else if (!current && selection && songKey(selection) === key) {
+      // Checkout beat the initial preview session request.
+      void playQueue(queue.map(track => songKey(track) === key ? { ...track, kind: 'full' } : track), position, radio);
+    }
+  }
   useEffect(() => {
     if (!('mediaSession' in navigator) || !session) return;
     const media = navigator.mediaSession;
@@ -150,7 +258,11 @@ export function usePlayer(collector = true) {
   }, [playing, session]);
   function toggle() {
     if (waiting) { cancelAdvance(); return; }
-    if (!session && selection) { void play(selection, selection.kind, queue, position, radio); return; }
+    if (!session && selection) { void playQueue(queue, position, radio); return; }
+    if (!playing && session?.kind === 'preview' && retryFull.current) {
+      void expand(session, retryFull.current, true);
+      return;
+    }
     if (playing) audio.current?.pause();
     else void audio.current?.play().catch(() => setError('Tap play to resume.'));
   }
@@ -168,28 +280,23 @@ export function usePlayer(collector = true) {
     }
     setRepeat(value => !value);
   }
-  const player = <audio loop={repeat} ref={audio} playsInline preload="auto"
-    onLoadedMetadata={event => setDuration(event.currentTarget.duration)}
-    onTimeUpdate={event => setElapsed(event.currentTarget.currentTime)}
-    onPlaying={() => { cancelAdvance(); setPlaying(true); setError(''); }}
-    onPause={() => { setPlaying(false); report(); }} onEnded={() => {
-      if (!session || active.current !== session) return;
-      report();
-      setPlaying(false);
-      if (session.kind === 'preview' && (radio || queue[position + 1])) {
-        const deadline = Date.now() + 3000;
-        const tick = () => {
-          if (active.current !== session) return;
-          const remaining = deadline - Date.now();
-          if (remaining <= 0) { playQueue(queue, position + 1, radio); return; }
-          setCountdown(Math.ceil(remaining / 1000));
-          timer.current = window.setTimeout(tick, Math.min(1000, remaining));
-        };
-        tick();
-      } else if (!radio) playQueue(queue, position + 1);
-    }}
-    onError={() => { if (active.current) setError('Audio unavailable. Try starting the track again.'); }} />;
-  return { player, historyRevision, session, playing, play, playQueue, stop, queue, position, selection, toggle, seek, radio,
+  function deck(kind: Session['kind']) {
+    return <audio ref={kind === 'preview' ? preview : full} loop={repeat} playsInline preload="auto"
+      onLoadedMetadata={event => { if (event.currentTarget === audio.current) setDuration(event.currentTarget.duration); }}
+      onTimeUpdate={event => { if (event.currentTarget === audio.current) setElapsed(event.currentTarget.currentTime); }}
+      onPlaying={event => {
+        if (event.currentTarget !== audio.current) return;
+        cancelAdvance();
+        setPlaying(true);
+        setError('');
+      }}
+      onPause={event => { if (event.currentTarget === audio.current) { setPlaying(false); report(); } }}
+      onEnded={event => { if (event.currentTarget === audio.current && event.currentTarget.ended) ended(); }}
+      onError={event => { if (event.currentTarget === audio.current) setError('Audio unavailable. Try starting the track again.'); }} />;
+  }
+  const player = <>{deck('preview')}{deck('full')}</>;
+  return { player, historyRevision, session, playing, playQueue, stop, queue, position, selection, toggle, seek, radio,
+    review, cancelReview, collected, purchased,
     elapsed, duration, waiting, countdown, repeat, toggleRepeat, error, likes, like, saving };
 }
 export function wrap(index: number, length: number) {

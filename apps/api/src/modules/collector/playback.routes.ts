@@ -5,6 +5,7 @@ import { env, isDrmConfigured } from '../../config/env.js';
 import { buildDrmPlaybackUrls } from '../../lib/drm/playback.js';
 import { AppError, ForbiddenError, NotFoundError } from '../../lib/errors.js';
 import { createPlaybackToken, hashToken, newSessionId } from '../../lib/playback-token.js';
+import { ownsSong, songAccess } from '../../services/ownership.js';
 import { getPrisma } from '../../lib/prisma.js';
 import { previewUrl } from '../../lib/storage/preview.js';
 import { demoUrl } from '../../lib/storage/demo.js';
@@ -23,17 +24,15 @@ export const startPlayback: RequestHandler = async (req, res) => {
   const db = await getPrisma();
   const { releaseId, kind } = input;
   const release = await db.release.findUnique({ where: { id: releaseId }, include: {
-    purchases: { where: { collectorId: userId }, select: { id: true } }, mediaAsset: true, tracks: { include: { mediaAsset: true } },
+    ...songAccess(userId), mediaAsset: true, tracks: { include: { mediaAsset: true } },
   } });
   if (env.ALPHA_SANDBOX_MODE && env.ALPHA_INVITE_REQUIRED && !res.locals.alphaAccess?.collector &&
       !(res.locals.alphaAccess?.artist && release?.creatorId === userId)) {
     throw new ForbiddenError('Mint Collector or Mint Creator required.');
   }
-  const giftedTrack = input.trackId && kind === 'full' && await db.songGift.findFirst({
-    where: { releaseId, trackId: input.trackId, claimedById: userId }, select: { id: true },
-  });
-  if (!release || (!release.published && !release.purchases.length && !giftedTrack)) throw new NotFoundError();
-  if (kind === 'full' && !giftedTrack && !release.purchases.length && release.creatorId !== userId) throw new ForbiddenError('Purchase required');
+  const owned = release && ownsSong(release, input.trackId);
+  if (!release || (!release.published && !owned)) throw new NotFoundError();
+  if (kind === 'full' && !owned && release.creatorId !== userId) throw new ForbiddenError('Purchase required');
   const trackId = input.trackId ?? (kind === 'preview' ? release.featuredTrackId ?? undefined : undefined);
   if (kind === 'preview' && (!release.published || !release.rightsAttestedAt)) throw new NotFoundError();
   const asset = trackId ? release.tracks.find(track => track.id === trackId)?.mediaAsset : release.mediaAsset;
@@ -42,7 +41,7 @@ export const startPlayback: RequestHandler = async (req, res) => {
   const sessionId = newSessionId();
   const drmSystem = input.drmSystem ?? 'widevine';
   const { token, expiresAt } = createPlaybackToken(userId, releaseId, sessionId, { trackId, kind, mediaAssetId: asset.id, drmSystem });
-  const response: PlaybackTokenResponse = { sessionId, streamUrl: '', expiresAt: expiresAt.toISOString(), mimeType: asset.mimeType };
+  const response: PlaybackTokenResponse = { sessionId, previewStartMs: asset.previewStartMs, streamUrl: '', expiresAt: expiresAt.toISOString(), mimeType: asset.mimeType };
   if (kind === 'preview') {
     response.streamUrl = previewUrl(asset.id, token);
     response.mimeType = 'audio/wav';
@@ -53,7 +52,7 @@ export const startPlayback: RequestHandler = async (req, res) => {
     response.streamUrl = drm.manifestUrl;
     response.mimeType = drm.mimeType;
     response.drm = { system: drmSystem, manifestUrl: drm.manifestUrl, contentId: drm.contentId, licenseUrl: drm.licenseUrl, fairplayCertificateUrl: drm.fairplayCertificateUrl };
-  } else if (env.NODE_ENV !== 'production' || release.streamPolicy === 'public_full' || (env.ALPHA_SANDBOX_MODE && (giftedTrack || release.purchases.length))) {
+  } else if (env.NODE_ENV !== 'production' || release.streamPolicy === 'public_full' || (env.ALPHA_SANDBOX_MODE && owned)) {
     response.streamUrl = await presignRead(asset.streamKey ?? asset.storageKey, env.PLAYBACK_TOKEN_TTL_SECONDS);
   } else throw new AppError('Protected playback unavailable', 503, 'PLAYBACK_UNAVAILABLE');
   await serializable(async tx => {

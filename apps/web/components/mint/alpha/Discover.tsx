@@ -2,18 +2,18 @@ import { MerchIcon } from './Merch';
 import Image from 'next/image';
 import { useState } from 'react';
 import { CoverArt } from '../player/CoverArt';
-import { price, usePages, useData, type Collect } from './client';
+import { songKey, usePages, useData } from './client';
 import { type CatalogRelease, genreName, searchCatalog } from './catalog';
 import type { Player } from './Player';
 
-export function Discover({ player, revision, artistId, back, collect }: { collect: Collect; player: Player; revision: number; artistId: string | null; back: () => void }) {
+export function Discover({ player, revision, artistId, back }: { player: Player; revision: number; artistId: string | null; back: () => void }) {
   const catalog = usePages<CatalogRelease>('discover', revision);
   const [query, setQuery] = useState('');
   const artists = usePages<ArtistCard>('artist-pages', revision);
   const [limit, setLimit] = useState(10);
   if (artistId) return <>
     <button onClick={back}>← Discover</button>
-    <PublicArtist collect={collect} artistId={artistId} player={player} revision={revision} />
+    <PublicArtist artistId={artistId} player={player} revision={revision} />
   </>;
   const results = searchCatalog(catalog.data?.items ?? [], query);
   const matching = new Set(results.map(row => row.release.creatorId));
@@ -44,7 +44,7 @@ export function Discover({ player, revision, artistId, back, collect }: { collec
     {catalog.error ? <button onClick={catalog.retry}>Retry search</button> : !catalog.data ? <p>Loading music…</p> : <>
       <p role="status">{!results.length ? 'No matches. Try another name, genre or city.' :
         query.trim() ? results.length + (results.length === 1 ? ' song' : ' songs') : 'Browse all songs'}</p>
-      <SongRows collect={collect} key={query} results={results} player={player} />
+      <SongRows key={query} results={results} player={player} />
     </>}
   </>;
 }
@@ -62,7 +62,7 @@ export function ArtistIcon({ name, photo }: Pick<ArtistCard, 'name' | 'photo'>) 
   </span>;
 }
 
-export function PublicArtist({ artistId, player, revision, collect }: { collect: Collect; artistId: string; player: Player; revision: number }) {
+export function PublicArtist({ artistId, player, revision }: { artistId: string; player: Player; revision: number }) {
   const info = useData<ArtistInfo>('artist-pages/' + encodeURIComponent(artistId), revision);
   const music = usePages<CatalogRelease>('discover?artistId=' + encodeURIComponent(artistId), revision);
   if (info.error || music.error) return <p role="alert">Artist page unavailable. <button onClick={() => { info.retry(); music.retry(); }}>Retry</button></p>;
@@ -79,14 +79,14 @@ export function PublicArtist({ artistId, player, revision, collect }: { collect:
     </div>
     <h2>Music</h2>
     {!music.data.items.length && <p>No releases on this page yet.</p>}
-    <SongRows collect={collect} results={searchCatalog(music.data.items, '')} player={player} />
+    <SongRows results={searchCatalog(music.data.items, '')} player={player} />
     {!!artist.posts.length && <><h2>Merch & physical</h2>
       {artist.posts.map(post => <a key={post.id} className="artist-shop" href={post.mediaUrl} target="_blank" rel="noopener noreferrer">
         <MerchIcon body={post.body} />{post.body.replace('Physical drop · ', '')} ↗</a>)}</>}
   </>;
 }
 
-function SongRows({ results, player, collect }: { collect: Collect; results: ReturnType<typeof searchCatalog>; player: Player }) {
+function SongRows({ results, player }: { results: ReturnType<typeof searchCatalog>; player: Player }) {
   const [count, setCount] = useState(24);
   const queue = results.flatMap(({ release, track }) => track.kind ? [{
     ...track, kind: track.kind, priceCents: release.priceCents, releaseId: release.releaseId, artist: release.artist, coverUrl: release.coverUrl,
@@ -94,17 +94,16 @@ function SongRows({ results, player, collect }: { collect: Collect; results: Ret
   return <>
       <div className="mint-results">{results.slice(0, count).map(({ release, track }) => {
         const { artist, city, genres, releaseId, coverUrl } = release;
-        const { title, trackId, kind } = track;
-        return <button key={releaseId + ':' + trackId} disabled={!kind && release.priceCents !== 0 && release.priceCents !== 25}
+        const { title, trackId } = track;
+        const kind = player.purchased.has(songKey({ releaseId, trackId })) ? 'full' : track.kind;
+        return <button key={releaseId + ':' + trackId} disabled={!kind}
           aria-current={player.session?.releaseId === releaseId && player.session.trackId == trackId ? 'true' : undefined}
-          onClick={() => !kind ? collect(release) : player.playQueue(queue, queue.findIndex(row => row.releaseId === releaseId && row.trackId === trackId))}>
+          onClick={() => player.playQueue(queue, queue.findIndex(row => row.releaseId === releaseId && row.trackId === trackId))}>
           <span className="collection-art"><CoverArt {...{ releaseId, coverUrl }} /></span>
           <span><strong>{title.replace(artist + ' — ', '')}</strong>{artist}
             <span>{[trackId && release.title, ...genres.map(genreName), city].filter(Boolean).join(' · ')}</span>
           </span>
-          <small>{kind === 'full' ? '▶ Play' : kind === 'preview' ? '▶ 20s' :
-            release.priceCents === 0 ? 'Collect free' : release.priceCents !== 25 ? 'Unavailable' : <span className="price-lock"><svg aria-label="Buy" width="15" height="16" viewBox="0 0 20 22" fill="none" stroke="currentColor" strokeWidth="2">
-            <rect x="3" y="9" width="14" height="11" rx="3"/><path d="M6 9V6a4 4 0 0 1 8 0v3"/></svg>{price(release.priceCents)}</span>}</small>
+          <small>{kind === 'full' ? '▶ Play' : kind === 'preview' ? '▶ 20s' : 'Unavailable'}</small>
         </button>;
       })}</div>
       {results.length > count && <button onClick={() => setCount(count + 24)}>Show more songs</button>}

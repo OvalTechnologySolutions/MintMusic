@@ -23,6 +23,7 @@ export interface PlaybackTokenRequest {
 }
 
 export interface PlaybackTokenResponse {
+  previewStartMs: number;
   sessionId: string;
   streamUrl: string;
   expiresAt: string;

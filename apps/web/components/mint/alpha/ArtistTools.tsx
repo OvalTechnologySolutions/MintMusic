@@ -3,7 +3,7 @@
 import { MerchFormats, MerchIcon } from './Merch';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import Image from 'next/image';
-import { mediaProviders, providerKeys, validMediaLink, uploadLimits, localAudioLimit, TERMS_VERSION,
+import { mediaProviders, providerKeys, validMediaLink, uploadLimits, localAudioLimit, TERMS_VERSION, SONG_PRICE_CENTS,
   type MediaStatusResponse, type Page, type SceneSummary, type User } from '@mintmusic/shared';
 import { api, price, useData } from './client';
 
@@ -45,7 +45,7 @@ export function ArtistAccess({ user, refresh }: { user: User; refresh: () => voi
             <h2>2 · Your music</h2>
             <label>Music or portfolio link (optional)<input type="url" name="portfolioUrl" pattern="https://.+" placeholder="https://" maxLength={500} /></label>
             <label>What do you want to release?<textarea name="whyJoin" required maxLength={1000} /></label>
-            <p>We’ll review your application before granting access to the Artist Dashboard. Artist verification is a separate step for paid releases.</p>
+            <p>We’ll review your application before granting access to the Artist Dashboard.</p>
             <button disabled={busy} className="primary">Submit for review</button>
           </form>}
         </>}
@@ -133,7 +133,6 @@ type DraftTrack = { id: string; title: string; file?: File };
 const formats = { single: 'Single', ep: 'EP', album: 'Album' } as const;
 
 export function SongDrop({ fixture }: { fixture: boolean }) {
-  const verification = useData<{ verification: { status: string } | null }>('verification/me');
   const [draft, setDraft] = useState(0);
   const [format, setFormat] = useState<keyof typeof formats>('single');
   const [tracks, setTracks] = useState<DraftTrack[]>([]);
@@ -203,7 +202,7 @@ export function SongDrop({ fixture }: { fixture: boolean }) {
         ...(multiple ? { tracks: recordings, featuredTrackNumber: tracks.indexOf(lead) + 1 } : { mediaAssetId: recordings[0].mediaAssetId }),
         ...links,
         genreTags: scenes.data?.items.filter(scene => scene.slug === data.get('scene')).map(scene => scene.genre),
-        priceCents: Number(data.get('price') ?? 0), streamPolicy: 'public_full',
+        priceCents: SONG_PRICE_CENTS, streamPolicy: 'public_full',
       });
       const path = 'alpha/releases/' + release.id;
       for (const kind of ['cover', 'video'] as const) {
@@ -232,9 +231,7 @@ export function SongDrop({ fixture }: { fixture: boolean }) {
             onClick={() => { setFormat(value); setNotice(''); }}>{formats[value]}</button>)}
       </div>
       <label>{multiple ? formats[format] : 'Song'} title<input name="title" required maxLength={160} /></label>
-      {verification.data?.verification?.status === 'approved' ? <label>Collect full release
-        <select name="price" defaultValue="25"><option value="25">$0.25</option><option value="0">Free</option></select>
-      </label> : <p>Free to collect. Artist verification unlocks paid releases.</p>}
+      <p>Collectors pay {price(SONG_PRICE_CENTS)} per song.</p>
       <MediaInput kind="cover" />
       <label>Scene<select name="scene" required><option value="">Choose a scene</option>
         {scenes.data?.items.map(scene => <option key={scene.slug} value={scene.slug}>{scene.name}</option>)}</select></label>

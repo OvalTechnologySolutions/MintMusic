@@ -41,6 +41,7 @@ export interface SceneDetailResponse {
   topReleases: { id: string; title: string; creatorId: string; artist: string; listens: number }[];
   topCreators: { id: string; name: string; listens: number }[];
 }
+export const SONG_PRICE_CENTS = 25;
 export const PREVIEW_MS = 20_000;
 export interface PreviewSelectionRequest { startMs: number }
 export type ProcessingState = 'pending' | 'processing' | 'ready' | 'failed';

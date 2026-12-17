@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { env } from '../config/env.js';
 import { TERMS_VERSION } from '@mintmusic/shared';
 import { AppError, NotFoundError } from '../lib/errors.js';
 import { id, verified } from '../middleware/alpha.js';
@@ -23,7 +24,11 @@ export async function attest(tx: Tx, creatorId: string, releaseId: string, input
   }, select: { rightsAttestedAt: true, splits: { select: { beneficiaryId: true, shareBps: true } } } });
 }
 
-export async function offering(tx: Tx, releaseId: string, buyerId?: string) {
+export function standardAlphaSong(release: { type: string; offerType: string }) {
+  return env.ALPHA_SANDBOX_MODE && release.offerType === 'standard' && ['single', 'ep', 'album'].includes(release.type);
+}
+
+export async function offering(tx: Tx, releaseId: string, buyerId?: string, purpose: 'song' | 'other' = 'other') {
   await tx.$queryRaw`SELECT id FROM releases WHERE id = ${releaseId} FOR UPDATE`;
   const release = await tx.release.findFirst({ where: { id: releaseId, published: true, currency: 'usd' }, include: {
     splits: { select: { beneficiaryId: true, shareBps: true } }, tracks: { select: { id: true, title: true } },
@@ -31,6 +36,8 @@ export async function offering(tx: Tx, releaseId: string, buyerId?: string) {
   if (!release) throw new NotFoundError();
   if (release.creatorId === buyerId || release.splits.some(split => split.beneficiaryId === buyerId)) throw new AppError('Cannot buy your own offering', 403, 'FORBIDDEN');
   if (!release.rightsAttestedAt || !release.rightsVersion || !release.splits.length) throw new AppError('Attestation required', 403, 'RIGHTS_REQUIRED');
-  await verified(tx, release.creatorId);
+  if (purpose === 'song' && standardAlphaSong(release)) {
+    if (!await tx.user.findFirst({ where: { id: release.creatorId, creatorStatus: 'approved' }, select: { id: true } })) throw new NotFoundError();
+  } else await verified(tx, release.creatorId);
   return { ...release, rightsAttestedAt: release.rightsAttestedAt, rightsVersion: release.rightsVersion };
 }

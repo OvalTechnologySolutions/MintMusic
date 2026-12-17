@@ -97,7 +97,7 @@ async function seed() {
     where: { id: 'lagos-alte-album' }, update: {},
     create: {
       id: 'lagos-alte-album', creatorId: 'artist-lagos-alte', title: 'Coastal Hours', type: 'album',
-      priceCents: 0, published: true, publishedAt: new Date(), rightsAttestedAt: new Date(), rightsVersion: TERMS_VERSION,
+      priceCents: 25, published: true, publishedAt: new Date(), rightsAttestedAt: new Date(), rightsVersion: TERMS_VERSION,
       splits: { create: { beneficiaryId: 'artist-lagos-alte', shareBps: 10000 } },
       tracks: { create: ['Dawn', 'After Hours', 'Low Tide'].map((title, index) => ({
         title, trackNumber: index + 1, mediaAssetId: 'audio-lagos-alte-' + index, durationMs: 60000,
@@ -105,7 +105,7 @@ async function seed() {
     },
   });
   await db.purchase.upsert({
-    where: { collectorId_releaseId: { collectorId: 'alpha-buyer', releaseId: album.id } },
+    where: { collectorId_releaseId_songKey: { songKey: '', collectorId: 'alpha-buyer', releaseId: album.id } },
     update: {}, create: { collectorId: 'alpha-buyer', releaseId: album.id, amountCents: 0 },
   });
   for (const userId of ['alpha-buyer', 'alpha-seller']) {

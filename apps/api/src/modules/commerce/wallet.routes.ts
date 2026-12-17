@@ -9,7 +9,8 @@ import { ensureDatabase } from '../../middleware/async-handler.js';
 import { command, environment, fund, post, royalties, sandboxOnly, serializable, wallet } from '../../services/ledger.js';
 import { attest, offering, rightsSchema } from '../../services/rights.js';
 import { createWalletCheckout } from '../../services/stripe.js';
-import { empty, mutation } from './mutation.js';
+import { SONG_PRICE_CENTS } from '@mintmusic/shared';
+import { mutation } from './mutation.js';
 import { TransactionKind } from '@prisma/client';
 
 export const walletRouter = Router();
@@ -74,13 +75,26 @@ walletRouter.post('/drops', ...creator, async (req, res) => {
   res.status(201).json({ release });
 });
 
-walletRouter.post(['/drops/:id/purchase', '/drops/:id/buy'], ...member, requireCollector, mutation('drop_purchase', empty, async (tx, key, collectorId, _body, releaseId) => {
-  const release = await offering(tx, releaseId, collectorId);
-  if (release.priceCents !== 25) throw new NotFoundError('This release is not available for $0.25.');
-  if (await tx.purchase.findUnique({ where: { collectorId_releaseId: { collectorId, releaseId } } })) throw new AppError('Already purchased', 409, 'ALREADY_OWNED');
+const songOrder = z.object({ trackId: id.optional() }).strict();
+walletRouter.post(['/drops/:id/purchase', '/drops/:id/buy'], ...member, requireCollector, mutation('drop_purchase', songOrder, async (tx, key, collectorId, { trackId }, releaseId) => {
+  const release = await offering(tx, releaseId, collectorId, 'song');
+  if (release.priceCents !== SONG_PRICE_CENTS) throw new NotFoundError('This release is not available for $0.25.');
+  if (trackId ? !release.tracks.some(track => track.id === trackId) : release.tracks.length) {
+    throw new AppError('Select a song from this release.', 400, 'INVALID_TRACK');
+  }
+  const recording = await tx.mediaAsset.findFirst({ where: {
+    creatorId: release.creatorId, processingStatus: 'ready', privateProof: false,
+    ...(trackId ? { tracks: { some: { id: trackId, releaseId } } } : { id: release.mediaAssetId ?? '' }),
+  }, select: { id: true } });
+  if (!recording) throw new NotFoundError('Recording unavailable');
+  const songKey = trackId ?? '';
+  if (await tx.purchase.findFirst({ where: { collectorId, releaseId, songKey: { in: ['', songKey] } } }) ||
+      (trackId && await tx.songGift.findFirst({ where: { releaseId, trackId, claimedById: collectorId } }))) {
+    throw new AppError('Already purchased', 409, 'ALREADY_OWNED');
+  }
   const transaction = await post(tx, collectorId, 'drop_purchase', key, [
     { kind: 'spending', ownerId: collectorId, amount: -250000n }, ...royalties(212500n, release.splits), { kind: 'platform', amount: 37500n },
-  ], { releaseId, splits: release.splits, rightsVersion: release.rightsVersion });
-  const purchase = await tx.purchase.create({ data: { collectorId, releaseId, walletTransactionId: transaction.id, amountCents: 25 } });
+  ], { releaseId, trackId, splits: release.splits, rightsVersion: release.rightsVersion });
+  const purchase = await tx.purchase.create({ data: { collectorId, releaseId, songKey, walletTransactionId: transaction.id, amountCents: SONG_PRICE_CENTS } });
   return { transactionId: transaction.id, body: { purchase, transaction, wallet: await wallet(tx, collectorId) } };
 }));

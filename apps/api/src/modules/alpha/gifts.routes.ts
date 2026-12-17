@@ -69,7 +69,7 @@ giftsRouter.post('/gifts/claim', ...user, async (req, res) => {
     const { release, song } = await recording(tx, releaseId, trackId);
     if (release.creatorId === userId) throw new ForbiddenError('Share this gift with another listener.');
     if (!gift.claimedById) {
-      const owned = await tx.purchase.findUnique({ where: { collectorId_releaseId: { collectorId: userId, releaseId } } });
+      const owned = await tx.purchase.findFirst({ where: { collectorId: userId, releaseId, songKey: { in: ['', trackId ?? ''] } } });
       if (owned || (trackId && await tx.songGift.findFirst({ where: { trackId, claimedById: userId } }))) {
         throw new ConflictError('Already in your collection. The gift can still be shared.');
       }

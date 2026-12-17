@@ -377,6 +377,8 @@ model Purchase {
   id              String   @id @default(cuid())
   collectorId     String   @map("collector_id")
   releaseId       String   @map("release_id")
+  /// Empty for singles and historical whole-release purchases, otherwise the purchased track ID.
+  songKey         String   @default("") @map("song_key")
   stripePaymentId String?  @map("stripe_payment_id")
   amountCents     Int      @map("amount_cents")
   purchasedAt     DateTime @default(now()) @map("purchased_at")
@@ -384,7 +386,7 @@ model Purchase {
   collector User    @relation(fields: [collectorId], references: [id], onDelete: Cascade)
   release   Release @relation(fields: [releaseId], references: [id], onDelete: Cascade)
 
-  @@unique([collectorId, releaseId])
+  @@unique([collectorId, releaseId, songKey])
   @@index([collectorId])
   @@map("purchases")
 }

@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { previewUrl } from '../../lib/storage/preview.js';
 import { createPlaybackToken, newSessionId } from '../../lib/playback-token.js';
 import { uploadLocalAudio } from './local-audio.js';
-import { PREVIEW_MS, validMediaLink, type ProviderKey } from '@mintmusic/shared';
+import { PREVIEW_MS, SONG_PRICE_CENTS, validMediaLink, type ProviderKey } from '@mintmusic/shared';
 import type {
   UploadIntentResponse,
 } from '@mintmusic/shared';
@@ -15,7 +15,7 @@ import { z } from 'zod';
 import { env, isStorageConfigured } from '../../config/env.js';
 import { enqueueJob } from '../../workers/queue.js';
 import { actor, https, id, requireAlphaIfSandbox, slug, text, verified } from '../../middleware/alpha.js';
-import { attest, rightsSchema } from '../../services/rights.js';
+import { attest, rightsSchema, standardAlphaSong } from '../../services/rights.js';
 import { serializable, sandboxOnly } from '../../services/ledger.js';
 import { asyncHandler, ensureDatabase } from '../../middleware/async-handler.js';
 import type { AuthedRequest } from '../../middleware/internal-auth.js';
@@ -138,6 +138,7 @@ catalogRouter.post('/releases', async (req, res) => {
   }).strict().parse(req.body);
   const creatorId = actor(req);
   const multi = body.type === 'album' || body.type === 'ep';
+  if ((multi || body.type === 'single') && body.offerType === 'standard') body.priceCents = SONG_PRICE_CENTS;
   if (multi ? !tracks || body.mediaAssetId : !body.mediaAssetId || tracks || featuredTrackNumber) {
     throw new AppError('Invalid track selection', 400, 'VALIDATION_ERROR');
   }
@@ -196,7 +197,7 @@ catalogRouter.patch('/releases/:id/publish', async (req, res) => {
   const release = await db.release.findFirst({ where: { id: id.parse(req.params.id), creatorId: actor(req) } });
   if (!release) throw new NotFoundError();
   if (!release.rightsAttestedAt) throw new AppError('Attestation required', 403, 'RIGHTS_REQUIRED');
-  if (release.priceCents > 0 || release.syncEnabled) await verified(db, actor(req));
+  if ((release.priceCents > 0 && !standardAlphaSong(release)) || release.syncEnabled) await verified(db, actor(req));
   await db.release.updateMany({ where: { id: release.id, published: false }, data: { published: true, publishedAt: new Date() } });
   res.json({ published: true });
 });

@@ -3,9 +3,10 @@ import { z } from 'zod';
 import { env } from '../../config/env.js';
 import { demoWav, localAudioDirectory } from '../../lib/storage/demo.js';
 import { storageClient } from '../../lib/storage/s3.js';
-import { sandboxOnly, serializable } from '../../services/ledger.js';
+import { sandboxOnly } from '../../services/ledger.js';
 import { Router } from 'express';
 import type { Prisma } from '@prisma/client';
+import { ownsSong, songAccess } from '../../services/ownership.js';
 import { getPrisma } from '../../lib/prisma.js';
 import { asyncHandler, ensureDatabase } from '../../middleware/async-handler.js';
 import type { AuthedRequest } from '../../middleware/internal-auth.js';
@@ -18,24 +19,6 @@ import { NotFoundError } from '../../lib/errors.js';
 export const collectionRouter = Router();
 
 collectionRouter.use(requireInternalUser, ensureDatabase, requireAlphaIfSandbox, requireCollector);
-
-// A free claim never enters the wallet checkout path, even if the price changes.
-collectionRouter.put('/:id/free', ...member, async (req, res) => {
-  z.object({}).strict().parse(req.body);
-  const releaseId = id.parse(req.params.id);
-  const collectorId = actor(req);
-  await serializable(async tx => {
-    await tx.$queryRaw`SELECT id FROM releases WHERE id = ${releaseId} FOR UPDATE`;
-    const release = await tx.release.findFirst({ where: {
-      id: releaseId, published: true, priceCents: 0, offerType: 'standard', rightsAttestedAt: { not: null },
-      creator: { creatorStatus: 'approved' },
-    }, select: { id: true } });
-    if (!release) throw new NotFoundError('Free release unavailable');
-    await tx.purchase.upsert({ where: { collectorId_releaseId: { collectorId, releaseId } },
-      create: { collectorId, releaseId, amountCents: 0 }, update: {} });
-  });
-  res.json({ releaseId, owned: true });
-});
 
 /** GET /v1/collection — owned digital assets */
 collectionRouter.get(
@@ -56,16 +39,25 @@ collectionRouter.get(
     });
 
     const gifts = await db.songGift.findMany({
-      where: { claimedById: req.userId!, trackId: { not: null }, release: { purchases: { none: { collectorId: req.userId! } } } },
+      where: { claimedById: req.userId!, trackId: { not: null }, release: { purchases: { none: { collectorId: req.userId!, songKey: '' } } } },
       include: { track: true, release: { include: { creator: { include: { creatorProfile: true } } } } },
     });
     const singles = gifts.map(({ release, track, claimedAt }) => ({
       releaseId: release.id, trackId: track!.id, type: 'single', title: track!.title, coverUrl: release.coverUrl,
       creatorName: release.creator.creatorProfile?.displayName ?? release.creator.name,
-      priceCents: 0, purchasedAt: claimedAt!, gifted: true,
+      priceCents: release.priceCents, purchasedAt: claimedAt!, gifted: true,
     }));
+    for (const p of purchases) {
+      if (!p.songKey) continue;
+      const track = p.release.tracks.find(t => t.id === p.songKey);
+      if (track) singles.push({
+        releaseId: p.releaseId, trackId: track.id, type: 'single', title: track.title, coverUrl: p.release.coverUrl,
+        creatorName: p.release.creator.creatorProfile?.displayName ?? p.release.creator.name,
+        priceCents: p.release.priceCents, purchasedAt: p.purchasedAt, gifted: p.gifted,
+      });
+    }
     res.json({
-      items: [...singles, ...purchases.map((p) => ({
+      items: [...singles, ...purchases.filter(p => !p.songKey).map((p) => ({
         releaseId: p.releaseId,
         title: p.release.title,
         type: p.release.type,
@@ -100,10 +92,9 @@ collectionRouter.get('/history', ...member, async (req, res) => {
     ORDER BY created_at DESC, id DESC LIMIT 30`;
   const releases = await db.release.findMany({
     where: { id: { in: sessions.map(row => row.releaseId) },
-      OR: [{ published: true, creator: { creatorStatus: 'approved' } }, { purchases: { some: { collectorId: userId } } }] },
+      OR: [{ published: true, creator: { creatorStatus: 'approved' } }, { purchases: { some: { collectorId: userId } } }, { gifts: { some: { claimedById: userId } } }] },
     select: { id: true, title: true, coverUrl: true, priceCents: true, creatorId: true,
-      purchases: { where: { collectorId: userId }, select: { id: true } },
-      gifts: { where: { claimedById: userId }, select: { trackId: true } },
+      ...songAccess(userId),
       creator: { select: { name: true, creatorProfile: { select: { displayName: true } } } },
       tracks: { select: { id: true, title: true } } },
   });
@@ -114,7 +105,7 @@ collectionRouter.get('/history', ...member, async (req, res) => {
     const track = release.tracks.find(row => row.id === session.trackId);
     if (session.trackId && !track) return [];
     // A previously public play may predate the collection requirement.
-    const full = release.creatorId === userId || release.purchases.length || release.gifts.some(gift => gift.trackId === session.trackId);
+    const full = release.creatorId === userId || ownsSong(release, session.trackId);
     return [{ ...session, kind: full ? 'full' : 'preview', title: track?.title ?? release.title, coverUrl: release.coverUrl, priceCents: release.priceCents,
       artist: release.creator.creatorProfile?.displayName ?? release.creator.name }];
   });
@@ -171,15 +162,9 @@ collectionRouter.get(
   asyncHandler(async (req: AuthedRequest, res) => {
     const db = await getPrisma();
     const releaseId = routeParam(req.params.releaseId);
-    const purchase = await db.purchase.findUnique({
-      where: {
-        collectorId_releaseId: {
-          collectorId: req.userId!,
-          releaseId,
-        },
-      },
-    });
-    res.json({ owned: Boolean(purchase) });
+    const trackId = id.optional().parse(req.query.trackId);
+    const release = await db.release.findUnique({ where: { id: releaseId }, select: songAccess(req.userId!) });
+    res.json({ owned: !!release && ownsSong(release, trackId) });
   })
 );
 
@@ -188,7 +173,7 @@ collectionRouter.get('/:id/download', async (req: AuthedRequest, res) => {
   const db = await getPrisma();
   const releaseId = routeParam(req.params.id);
   const release = await db.release.findFirst({
-    where: { id: releaseId, OR: [{ purchases: { some: { collectorId: req.userId! } } },
+    where: { id: releaseId, OR: [{ purchases: { some: { collectorId: req.userId!, songKey: { in: ['', trackId ?? ''] } } } },
       ...(trackId ? [{ gifts: { some: { claimedById: req.userId!, trackId } } }] : [])] },
     select: { creatorId: true, title: true, mediaAsset: true,
       tracks: { where: { id: trackId }, select: { title: true, mediaAsset: true }, take: 1 } },

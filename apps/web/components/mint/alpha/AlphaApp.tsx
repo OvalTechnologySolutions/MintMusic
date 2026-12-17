@@ -5,7 +5,7 @@ import { useSearchParams } from 'next/navigation';
 import { useLayouts } from './Layouts';
 import { License } from './License';
 import { signOut, useSession } from 'next-auth/react';
-import { mintAccess, formatUsdMicros, type AlphaContext, type CollectionItem, type User, type WalletDto } from '@mintmusic/shared';
+import { SONG_PRICE_CENTS, mintAccess, formatUsdMicros, type AlphaContext, type CollectionItem, type User, type WalletDto } from '@mintmusic/shared';
 import { MerchDrop, SongDrop } from './ArtistTools';
 import { MintMusicLogo } from '../brand/MintMusicLogo';
 import { tracksFor } from './Collection';
@@ -19,7 +19,7 @@ import { GiftPlayer } from './Gifts';
 import { Landing } from './Landing';
 import { usePlayer } from './Player';
 import { Artist, Account, Library, Market } from './Views';
-import { api, ApiFailure, price, replacePageOption, useData, type Collect, type Order } from './client';
+import { api, ApiFailure, price, songKey, replacePageOption, useData, type Collect, type Order } from './client';
 import { Walkthrough } from './Walkthrough';
 import './alpha.css';
 
@@ -134,24 +134,21 @@ function Workspace({ context, reload, plans }: { context: Context; plans: () => 
   const player = usePlayer(access.collector);
   const wallet = useData<WalletDto>('wallet', revision);
   const collection = useData<{ items: CollectionItem[] }>(access.collector ? 'collection' : null, revision);
-  const owned = new Set(collection.data?.items.filter(item => !item.trackId).map(item => item.releaseId));
+  const owned = new Set(collection.data?.items.flatMap(tracksFor).map(songKey));
+  for (const key of player.purchased) owned.add(key);
   const checkout = (details: Order) => {
     setError('');
     setNotice('');
     setOrder({ ...details, key: crypto.randomUUID() });
     dialog.current?.showModal();
   };
-  const collect: Collect = ({ releaseId, title, priceCents }) => {
+  const collect: Collect = song => {
     if (!access.collector) { setNotice('Join Mint Creator to collect music.'); return; }
-    if (busy || owned.has(releaseId)) return;
-    if (player.waiting || player.playing) player.toggle();
-    if (priceCents === 25) {
-      checkout({ title, cents: priceCents, path: 'drops/' + releaseId + '/purchase', body: {},
-        details: 'Collect the full release from your wallet. 85% goes to rights holders.' });
-      return;
-    }
-    if (priceCents === 0) checkout({ title, cents: 0, path: 'collection/' + releaseId + '/free', body: {}, method: 'PUT',
-      details: 'Add the full release to your collection for free. Your wallet balance stays the same.' });
+    if (busy || owned.has(songKey(song))) return;
+    player.review(song);
+    checkout({ song, title: song.title, cents: SONG_PRICE_CENTS, path: 'drops/' + song.releaseId + '/purchase',
+      body: song.trackId ? { trackId: song.trackId } : {},
+      details: 'Collect this full song from your wallet. 85% goes to rights holders.' });
   };
   const spending = BigInt(wallet.data?.spendingMicros ?? '0');
   const remaining = spending - BigInt(order?.cents ?? 0) * 10000n;
@@ -172,7 +169,11 @@ function Workspace({ context, reload, plans }: { context: Context; plans: () => 
       if (result.license) setLicense(null);
       setNotice(result.edition ? 'Collected edition #' + result.edition.serialNumber + ' / ' + result.edition.supply :
         result.license ? 'License issued. Download your receipt in Collection.' : order.title + ' · Confirmed');
-      setRevision(value => value + 1);
+      if (order.song) {
+        player.collected(order.song);
+        wallet.retry();
+        collection.retry();
+      } else setRevision(value => value + 1);
     } catch (reason) { setError((reason as Error).message); }
     finally { setBusy(false); }
   }
@@ -191,7 +192,7 @@ function Workspace({ context, reload, plans }: { context: Context; plans: () => 
     {collection.error && <button onClick={collection.retry}>Collection unavailable · Retry</button>}
     <main>
       {license && <License key={license} releaseId={license} checkout={checkout} close={() => setLicense(null)} />}
-      {tab === 'Discover' && <Discover {...{ player, revision, artistId, collect }} back={() => setTab('Discover')} />}
+      {tab === 'Discover' && <Discover {...{ player, revision, artistId }} back={() => setTab('Discover')} />}
       {tab === 'Mint Player' && <PlayerSlider collection={showCollection} change={setShowCollection} />}
       {access.collector && <MintPlayer library={showCollection ? (liked ? player.likes.data?.items : collection.data?.items)?.flatMap(tracksFor) ?? [] : null}
         visible={tab === 'Mint Player'} license={setLicense} {...{ player, collect, owned, revision }} />}
@@ -201,7 +202,7 @@ function Workspace({ context, reload, plans }: { context: Context; plans: () => 
       </section>}
       {tab === 'Market' && <Market {...{ checkout, revision }} />}
       {artist && tab === 'Artist Dashboard' && <Artist fixture={profile.data?.user.id === 'artist-lagos-alte'} pro={!context.sandbox || !!context.artistProUntil} revision={revision} plans={plans} />}
-      {artist && tab === 'Artist page' && profile.data && <ArtistEditor key={profileVersion} collect={collect} artistId={profile.data.user.id} player={player}
+      {artist && tab === 'Artist page' && profile.data && <ArtistEditor key={profileVersion} artistId={profile.data.user.id} player={player}
         refresh={() => setRevision(value => value + 1)} />}
       {artist && tab === 'Drop music' && <SongDrop fixture={context.fixture} />}
       {artist && tab === 'Merch & physical' && <MerchDrop />}
@@ -219,7 +220,7 @@ function Workspace({ context, reload, plans }: { context: Context; plans: () => 
       </>}
     </main>
     {player.player}
-    <dialog ref={dialog} aria-labelledby="confirm-title" onCancel={event => { if (busy) event.preventDefault(); }} onClose={() => setOrder(null)}>
+    <dialog ref={dialog} aria-labelledby="confirm-title" onCancel={event => { if (busy) event.preventDefault(); }} onClose={() => { player.cancelReview(); setOrder(null); }}>
       {order && <><small>{context.sandbox ? 'Alpha sandbox · No real charge' : 'Review transaction'}</small>
         <h2 id="confirm-title">{order.title}</h2><p>{order.details}</p>
         {order.cents !== 0 && <><strong>{order.cents < 0 ? 'Add ' : 'Total '}{price(Math.abs(order.cents))}</strong>

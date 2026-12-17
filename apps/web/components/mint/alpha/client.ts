@@ -61,11 +61,16 @@ export function useData<Result>(path: string | null, revision: string | number =
   return { ...(state?.key === key ? state : {}), retry: () => setRetry(value => value + 1) };
 }
 
-export type Order = { title: string; path: string; cents: number; body: object; details: string; method?: 'DELETE' | 'POST' | 'PUT' };
+export type Song = { releaseId: string; trackId?: string | null; title: string };
+export function songKey(song: Pick<Song, 'releaseId' | 'trackId'>) {
+  return song.releaseId + ':' + (song.trackId ?? '');
+}
+
+export type Order = { song?: Song; title: string; path: string; cents: number; body: object; details: string; method?: 'DELETE' | 'POST' | 'PUT' };
 export type Checkout = (order: Order) => void;
 export const price = (cents: number) => '$' + (cents / 100).toFixed(2);
 
-export type Collect = (release: { releaseId: string; title: string; priceCents: number }) => void;
+export type Collect = (song: Song) => void;
 
 /** Keep explicit page choices in this tab's URL without reloading the audio player. */
 export function replacePageOption(key: string, value: string | null) {

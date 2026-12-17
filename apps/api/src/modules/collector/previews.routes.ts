@@ -5,6 +5,7 @@ import type { Prisma } from '@prisma/client';
 import { env, isStorageConfigured } from '../../config/env.js';
 import { NotFoundError } from '../../lib/errors.js';
 import { servePreview } from '../../lib/storage/preview.js';
+import { ownsSong, songAccess } from '../../services/ownership.js';
 import { getPrisma } from '../../lib/prisma.js';
 import { actor, id, member, page, pageQuery, paging, slug, text } from '../../middleware/alpha.js';
 import { ensureDatabase } from '../../middleware/async-handler.js';
@@ -29,7 +30,7 @@ previewsRouter.get('/previews', ensureDatabase, async (req, res) => {
     ...(query.city ? { scene: { city: { equals: query.city, mode: 'insensitive' } } } : {}),
   }, include: { mediaAsset: { select: { durationMs: true } }, scene: true,
     tracks: { where: { mediaAsset: playable }, orderBy: { trackNumber: 'asc' }, select: { id: true, title: true, trackNumber: true, mediaAsset: { select: { durationMs: true } } } },
-    purchases: { where: { collectorId: userId || '' }, select: { id: true } },
+    ...songAccess(userId || ''),
     creator: { select: { name: true, creatorProfile: true, verifications: { where: { status: 'approved' }, select: { id: true } } } } } });
   const result = page(rows, query.limit);
   const items = result.items.flatMap((row): PreviewItem[] => {
@@ -43,7 +44,7 @@ previewsRouter.get('/previews', ensureDatabase, async (req, res) => {
       videoUrl: row.videoUrl, youtubeUrl: row.youtubeUrl, spotifyUrl: row.spotifyUrl,
       soundcloudUrl: row.soundcloudUrl, appleMusicUrl: row.appleMusicUrl,
       genre: row.genreTags, bpm: row.tempoBpm, mood: row.moodTags, freshness: row.freshnessTier,
-      durationMs: Math.min(PREVIEW_MS, song.mediaAsset?.durationMs ?? 0), fullAccess: row.purchases.length ? 'owned' : 'locked',
+      durationMs: Math.min(PREVIEW_MS, song.mediaAsset?.durationMs ?? 0), fullAccess: ownsSong(row, song.id) ? 'owned' : 'locked',
     }));
   });
   res.json({ ...result, items });
@@ -92,7 +93,7 @@ previewsRouter.get('/discover', ...member, async (req, res) => {
       id: true, creatorId: true, title: true, genreTags: true, priceCents: true, coverUrl: true, rightsAttestedAt: true,
       scene: { select: { city: true, countryCode: true, genre: true } },
       creator: { select: { name: true, creatorProfile: { select: { displayName: true, city: true, countryCode: true, genreTags: true } } } },
-      purchases: { where: { collectorId: actor(req) }, select: { id: true } },
+      ...songAccess(actor(req)),
       mediaAsset: { select: { processingStatus: true, privateProof: true } },
       tracks: { orderBy: { trackNumber: 'asc' }, select: { id: true, title: true, mediaAsset: { select: { processingStatus: true, privateProof: true } } } },
     },
@@ -100,14 +101,13 @@ previewsRouter.get('/discover', ...member, async (req, res) => {
   const result = page(rows, query.limit);
   res.json({ ...result, items: result.items.map(row => {
     const profile = row.creator.creatorProfile;
-    const full = !!row.purchases.length;
     const tracks = row.tracks.length ? row.tracks : [{ id: null, title: row.title, mediaAsset: row.mediaAsset }];
     return {
       creatorId: row.creatorId, releaseId: row.id, title: row.title, priceCents: row.priceCents, artist: profile?.displayName ?? row.creator.name, coverUrl: row.coverUrl,
       city: row.scene?.city ?? profile?.city, country: row.scene?.countryCode ?? profile?.countryCode,
       genres: row.genreTags.length ? row.genreTags : row.scene ? [row.scene.genre] : profile?.genreTags ?? [],
       tracks: tracks.map(track => ({ trackId: track.id, title: track.title,
-        kind: full ? 'full' : row.rightsAttestedAt && track.mediaAsset?.processingStatus === 'ready' && !track.mediaAsset.privateProof ? 'preview' : null })),
+        kind: ownsSong(row, track.id) ? 'full' : row.rightsAttestedAt && track.mediaAsset?.processingStatus === 'ready' && !track.mediaAsset.privateProof ? 'preview' : null })),
     };
   }) });
 });

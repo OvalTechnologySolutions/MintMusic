@@ -47,6 +47,8 @@ describe.runIf(Boolean(database))('upgrade and funding isolation', () => {
   });
   it('keeps old purchases and drafts without manufacturing rights or money', async () => {
     const release = await db.release.findUniqueOrThrow({ where: { id: 'old' }, include: { purchases: true } });
+    expect(release.priceCents).toBe(25);
+    expect(release.purchases[0]).toMatchObject({ amountCents: 999, songKey: '' });
     expect(release.rightsAttestedAt).toBeNull();
     expect(release.purchases[0].walletTransactionId).toBeNull();
     expect(await db.dynamicEpk.count({ where: { creatorId: 'legacy', published: false } })).toBe(1);

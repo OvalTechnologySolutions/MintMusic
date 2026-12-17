@@ -1,9 +1,3 @@
-import { proxyToApi } from '@/lib/bff';
+import { alphaRoute } from '@/lib/alpha-bff';
 
-export async function GET(
-  _request: Request,
-  { params }: { params: Promise<{ releaseId: string }> }
-) {
-  const { releaseId } = await params;
-  return proxyToApi(`/v1/collection/check/${releaseId}`);
-}
+export const GET = alphaRoute('collection/check/:releaseId');

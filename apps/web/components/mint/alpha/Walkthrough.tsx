@@ -1,9 +1,9 @@
 import { useEffect } from 'react';
 
 const steps = {
-  'Mint Player': ['Welcome to mintmusic', 'Hear 20 seconds of each song in Fresh Finds. Swipe to skip or tap the heart to like a song.'],
+  'Mint Player': ['Welcome to mintmusic', 'Preview a song for 20 seconds. Collect it for $0.25 to keep listening, or tap the heart to save it.'],
   Discover: ['Find your sound', 'Try an artist, song, genre or city. Play a result to hear it in the same player.'],
-  Collection: ['Keep your favorites', 'Liked songs play a 20-second preview. Confirm Collect to add the full release to your collection.'],
+  Collection: ['Keep your favorites', 'Liked songs play a 20-second preview. Play the full songs you collect from Owned.'],
   Market: ['Explore limited editions', 'Open an edition to see its artwork, price and how many are left.'],
   'Artist Dashboard': ['Meet your Artist Dashboard', 'Review earnings and manage your press kit here.'],
   'Artist page': ['Your public page', 'Preview your page as a collector. Add links, choose which drops to show and set your previews.'],
