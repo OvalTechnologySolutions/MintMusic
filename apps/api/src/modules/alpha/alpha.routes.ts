@@ -1,3 +1,5 @@
+import { alphaAccess, sponsoredCohorts } from '../../services/alpha-access.js';
+import { mintAccess, type AlphaRole } from '@mintmusic/shared';
 import { randomBytes, createHmac } from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
@@ -15,13 +17,9 @@ const status = z.enum(['new', 'triaged', 'resolved']);
 const fingerprint = (value: string) => createHmac('sha256', env.INTERNAL_API_SECRET).update(value).digest('hex');
 
 async function context(db: Tx, userId: string) {
-  const invite = await db.alphaCohortInvite.findFirst({ where: { redeemedById: userId, revokedAt: null, expiresAt: { gt: new Date() } } });
-  const subscription = await db.supporterSubscription.findUnique({ where: { userId }, select: { status: true, periodEnd: true } });
-  const account = await db.user.findUniqueOrThrow({ where: { id: userId }, select: { walkthroughCompletedAt: true } });
-  return { walkthroughComplete: !!account.walkthroughCompletedAt,
-    artistProUntil: invite?.artistProUntil && invite.artistProUntil > new Date() ? invite.artistProUntil : null,
-    supporter: subscription?.status === 'active' && subscription.periodEnd > new Date(), mode: environment, sandbox: env.ALPHA_SANDBOX_MODE, member: !!invite || !env.ALPHA_INVITE_REQUIRED,
-    cohort: invite?.cohort ?? null, allowedRoles: invite?.allowedRoles ?? [], activeRole: invite?.activeRole ?? null };
+  const { invite, allowedRoles, activeRole, supporter, artistProUntil, walkthroughComplete } = await alphaAccess(db, userId);
+  return { walkthroughComplete, artistProUntil, supporter, mode: environment, sandbox: env.ALPHA_SANDBOX_MODE,
+    member: !!invite || !env.ALPHA_INVITE_REQUIRED, cohort: invite?.cohort ?? null, allowedRoles, activeRole };
 }
 alphaRouter.get('/alpha/me', ...user, async (req, res) => {
   res.json(await context(await getPrisma(), actor(req)));
@@ -50,18 +48,35 @@ alphaRouter.delete('/admin/alpha/invites/:id', ...reviewer, async (req, res) => 
   if (!result.count) throw new NotFoundError();
   res.json({ revoked: true });
 });
-const plan = z.enum(['free', 'supporter', 'artist_pro']).default('free');
+const plan = z.enum(['free', 'supporter', 'artist_pro', 'creators']).default('free');
 
 async function activate(tx: Tx, userId: string, selected: z.output<typeof plan>) {
   if (selected === 'free') return;
   sandboxOnly();
   const invite = await tx.alphaCohortInvite.findFirst({ where: { redeemedById: userId, revokedAt: null, expiresAt: { gt: new Date() } } });
   if (!invite) throw new ForbiddenError('An active alpha invitation is required.');
+  const access = mintAccess(invite.allowedRoles);
+  if (selected === 'creators') {
+    const account = await tx.user.findUniqueOrThrow({ where: { id: userId } });
+    if (account.creatorStatus === 'rejected') throw new ForbiddenError('Artist access requires review.');
+    if (account.creatorStatus !== 'approved') {
+      await tx.user.update({ where: { id: userId }, data: { creatorStatus: 'approved', role: 'creator' } });
+    }
+    await tx.alphaCohortInvite.update({ where: { id: invite.id }, data: {
+      allowedRoles: ['listener', 'buyer', 'artist'], cohort: 'alpha-creators',
+    } });
+    // Each component is sponsored at most once. No live payment or verification is implied.
+    await activate(tx, userId, 'artist_pro');
+    await activate(tx, userId, 'supporter');
+    return;
+  }
+  if (selected === 'supporter' && !access.collector) throw new ForbiddenError('Join Mint Creators to add collector access.');
   if (selected === 'artist_pro') {
+    if (!access.artist) throw new ForbiddenError('An artist pass is required.');
     const artist = await tx.user.findUniqueOrThrow({ where: { id: userId } });
-    if (artist.creatorStatus !== 'approved') throw new ForbiddenError('Artist Pro requires an artist code.');
+    if (artist.creatorStatus !== 'approved') throw new ForbiddenError('Mint Artist requires an artist code.');
     if (invite.artistProUntil) {
-      if (invite.artistProUntil <= new Date()) throw new ForbiddenError('Your Artist Pro trial has ended.');
+      if (invite.artistProUntil <= new Date()) throw new ForbiddenError('Your Mint Artist trial has ended.');
       return;
     }
     const now = new Date();
@@ -73,17 +88,22 @@ async function activate(tx: Tx, userId: string, selected: z.output<typeof plan>)
   // A single sponsored sandbox period. Never debit a real payment method or renew the trial.
   const prior = await tx.supporterSubscription.findUnique({ where: { userId } });
   if (prior?.status === 'active' && prior.periodEnd > new Date()) return;
-  if (prior) throw new ForbiddenError('Your trial has ended. Choose Free and manage your pass in Account.');
+  if (prior) throw new ForbiddenError('Your trial has ended. Manage your pass in Account.');
   await fund(tx, userId, hash('alpha-credit:' + userId), 5990000n);
   await subscribe(tx, hash('alpha-pass:' + userId), userId);
   await tx.supporterSubscription.update({ where: { userId }, data: { cancelAtPeriodEnd: true } });
 }
 
 alphaRouter.post('/alpha/plan', ...member, async (req, res) => {
-  const input = z.object({ plan }).strict().parse(req.body);
+  const input = z.object({ plan, expectedCents: z.number().int().nonnegative().optional() }).strict().parse(req.body);
   const userId = actor(req);
   await serializable(async tx => {
     await tx.$queryRaw`SELECT id FROM users WHERE id = ${userId} FOR UPDATE`;
+    if (input.plan === 'creators') {
+      const current = await context(tx, userId);
+      const access = mintAccess(current.allowedRoles);
+      if (!access.current || access.both || input.expectedCents !== access.upgradeCents) throw new ForbiddenError('Your pass changed. Refresh and check the upgrade price.');
+    }
     await activate(tx, userId, input.plan);
   });
   res.json(await context(await getPrisma(), userId));
@@ -103,21 +123,36 @@ alphaRouter.post('/alpha/redeem', ...user, async (req, res) => {
       await tx.alphaCohortInvite.findFirst({ where: { ...where, reusable: true, tokenHash: hash(token.toUpperCase()) } });
     if (!invite || (demo && !invite.reusable)) throw new ForbiddenError('Invalid or expired invitation');
     const redeemedAt = new Date();
-    const artist = invite.allowedRoles.includes('artist');
+    const roles: AlphaRole[] = invite.cohort === 'alpha-artist' ? ['artist'] : invite.allowedRoles;
+    const { artist, both } = mintAccess(roles);
+    const tier = both ? 'creators' : artist ? 'artist_pro' : 'supporter';
+    const selected = sponsoredCohorts.includes(invite.cohort) ? tier : input.plan;
+    if (input.plan !== 'free' && input.plan !== tier) throw new ForbiddenError('Choose the plan matching your access code.');
+    if (selected === 'creators' && !both) throw new ForbiddenError('Use a Mint Creators code.');
     if (invite.reusable) {
       sandboxOnly();
-      if (input.plan === 'artist_pro' && !artist) throw new ForbiddenError('Use an artist code for Artist Pro.');
+
       if (demo) {
         const target = artist ? 'artist-lagos-alte' : 'alpha-buyer';
         if (!(await context(tx, target)).member) throw new ForbiddenError('Demo access expired.');
-        await activate(tx, target, input.plan);
+        const demoRoles: AlphaRole[] = artist ? roles : ['listener','buyer'];
+        await tx.alphaCohortInvite.update({ where: { redeemedById: target }, data: { allowedRoles: demoRoles } });
+        await activate(tx, target, selected);
         return { demoAccount: artist ? 'artist' : 'collector', ...await context(tx, target) };
       }
       await tx.$queryRaw`SELECT id FROM users WHERE id = ${userId} FOR UPDATE`;
-      if (await tx.alphaCohortInvite.findUnique({ where: { redeemedById: userId } })) throw new ForbiddenError('This account already has an invitation.');
+      const existing = await tx.alphaCohortInvite.findUnique({ where: { redeemedById: userId } });
+      if (existing) {
+        if (invite.cohort !== 'alpha-creators' || !both || existing.revokedAt) throw new ForbiddenError('This account already has an invitation.');
+        if (existing.expiresAt < invite.expiresAt) {
+          await tx.alphaCohortInvite.update({ where: { id: existing.id }, data: { expiresAt: invite.expiresAt } });
+        }
+        await activate(tx, userId, 'creators');
+        return context(tx, userId);
+      }
       await tx.alphaCohortInvite.create({ data: {
         tokenHash: hash(randomBytes(32).toString('hex')), issuedById: invite.issuedById, cohort: invite.cohort,
-        redeemedAt, redeemedById: userId, expiresAt: invite.expiresAt, allowedRoles: invite.allowedRoles, activeRole: invite.allowedRoles[0],
+        redeemedAt, redeemedById: userId, expiresAt: invite.expiresAt, allowedRoles: roles, activeRole: roles[0],
       } });
       // Creator access is limited to this isolated sandbox. Human verification stays separate.
       if (artist) {
@@ -129,7 +164,7 @@ alphaRouter.post('/alpha/redeem', ...user, async (req, res) => {
         data: { redeemedAt, redeemedById: userId, activeRole: invite.allowedRoles[0] } });
       if (!updated.count) throw new ForbiddenError('Invalid or expired invitation');
     }
-    await activate(tx, userId, input.plan);
+    await activate(tx, userId, selected);
     return { ...await context(tx, userId), redeemedAt };
   });
   res.json(result);
@@ -138,6 +173,7 @@ alphaRouter.post('/alpha/role', ...member, async (req, res) => {
   sandboxOnly();
   const input = z.object({ role }).strict().parse(req.body);
   const db = await getPrisma();
+  if (!(await alphaAccess(db, actor(req))).allowedRoles.includes(input.role)) throw new ForbiddenError();
   const changed = await db.alphaCohortInvite.updateMany({ where: { redeemedById: actor(req), revokedAt: null, expiresAt: { gt: new Date() },
     allowedRoles: { has: input.role } }, data: { activeRole: input.role } });
   if (!changed.count) throw new ForbiddenError();

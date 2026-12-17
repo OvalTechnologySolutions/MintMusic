@@ -1,3 +1,4 @@
+import { giftsRouter } from '../../modules/alpha/gifts.routes.js';
 import { artistPageRouter } from '../../modules/creator/artist-page.routes.js';
 import { Router } from 'express';
 import { hooksRouter } from '../../modules/collector/hooks.routes.js';
@@ -29,7 +30,7 @@ import { tasteRouter } from '../../modules/collector/taste.routes.js';
 
 export const v1Router = Router();
 
-v1Router.use(healthRouter);
+v1Router.use(healthRouter, giftsRouter);
 v1Router.use(releaseMediaRouter);
 v1Router.use(artistPageRouter, hooksRouter, playbackRouter, demoRouter);
 v1Router.use(alphaRouter, verificationRouter, epkRouter);

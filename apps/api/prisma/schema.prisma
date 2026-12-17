@@ -98,6 +98,7 @@ model ArtistPage {
 }
 
 model User {
+  songGifts SongGift[]
   artistPage ArtistPage?
   listenerProfile ListenerProfile?
   savedHooks SavedHook[]
@@ -248,6 +249,8 @@ model MediaAsset {
 }
 
 model Release {
+  gifts SongGift[]
+  downloads SongDownload[]
   showOnPage Boolean @default(true) @map("show_on_page")
   savedHooks SavedHook[]
   tempoBpm         Int?               @map("tempo_bpm")
@@ -305,6 +308,9 @@ model Release {
 }
 
 model Track {
+  gifts SongGift[]
+  downloads SongDownload[]
+  saves SavedHook[]
   hookReleases Release[]          @relation("Release_hookTrack")
   licenses     MicroSyncLicense[] @relation("MicroSyncLicense_track")
 
@@ -355,6 +361,8 @@ model Follow {
 }
 
 model SavedHook {
+  trackId String? @map("track_id")
+  track Track? @relation(fields: [trackId], references: [id], onDelete: SetNull)
   userId    String   @map("user_id")
   releaseId String   @map("release_id")
   savedAt   DateTime @default(now()) @map("saved_at")
@@ -1135,4 +1143,32 @@ model ListenerProfile {
   links String[]
   artists String[]
   @@map("listener_profiles")
+}
+
+model SongGift {
+  id          String @id @default(cuid())
+  codeHash    String @unique @map("code_hash")
+  releaseId   String @map("release_id")
+  trackId     String? @map("track_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+  expiresAt   DateTime @map("expires_at")
+  claimedAt   DateTime? @map("claimed_at")
+  claimedById String? @map("claimed_by_id")
+  claimedBy   User? @relation(fields: [claimedById], references: [id], onDelete: Cascade)
+  release     Release @relation(fields: [releaseId], references: [id], onDelete: Cascade)
+  track       Track? @relation(fields: [trackId], references: [id], onDelete: Cascade)
+  @@unique([claimedById, trackId])
+  @@index([releaseId])
+  @@map("song_gifts")
+}
+
+model SongDownload {
+  id        String @id @default(cuid())
+  releaseId String @map("release_id")
+  trackId   String? @map("track_id")
+  createdAt DateTime @default(now()) @map("created_at")
+  release   Release @relation(fields: [releaseId], references: [id], onDelete: Cascade)
+  track     Track? @relation(fields: [trackId], references: [id], onDelete: Cascade)
+  @@index([releaseId, trackId])
+  @@map("song_downloads")
 }

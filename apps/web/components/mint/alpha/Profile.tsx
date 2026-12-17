@@ -61,7 +61,7 @@ function ProfileContent({ initial, name, revision, saved }: { initial: Profile; 
     ...(catalog.data?.items.flatMap(row => row.genres) ?? [])])].sort();
   const artists = [...new Set(catalog.data?.items.map(item => item.artist))].sort();
   const badges = [...new Set(editions.data?.items.flatMap(item => [item.title + ' #' + item.serialNumber, ...(item.first100 ? ['First 100'] : [])]))];
-  if (pass.data?.subscription?.status === 'active') badges.push('Supporter');
+  if (pass.data?.subscription?.status === 'active') badges.push('Mint Collector');
   const photo = <div className="mint-portrait"><Portrait photo={draft.photo} /></div>;
   if (!editing) return <>
     <div className="alpha-row">{photo}<h2>{name}</h2></div>
@@ -71,7 +71,7 @@ function ProfileContent({ initial, name, revision, saved }: { initial: Profile; 
     <small>Badges</small>
     <div className="alpha-row">{badges.map(value => <span key={value} className="alpha-badge">✦ {value}</span>)}
       {editions.error || pass.error ? <button onClick={() => { editions.retry(); pass.retry(); }}>Retry badges</button> :
-        (!editions.data || !pass.data) ? <p>Loading badges…</p> : !badges.length && <p>Collect an edition or join Supporter Pass to earn a badge.</p>}</div>
+        (!editions.data || !pass.data) ? <p>Loading badges…</p> : !badges.length && <p>Collect an edition or join Mint Collector to earn a badge.</p>}</div>
     <small>Favorite five</small>
     {draft.artists.length ? draft.artists.map((artist, index) => <p key={artist}>{index + 1}. {artist}</p>) : <p>Choose up to five artists to feature here.</p>}
     <button className="primary" onClick={() => setEditing(true)}>Edit profile</button>

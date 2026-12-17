@@ -1,5 +1,18 @@
 export type AlphaRole = 'listener' | 'artist' | 'buyer';
-export type AlphaPlan = 'free' | 'supporter' | 'artist_pro';
+export type AlphaPlan = 'free' | 'supporter' | 'artist_pro' | 'creators';
+export const mintPlans = {
+  supporter: { name: 'Mint Collector', cents: 599 },
+  artist_pro: { name: 'Mint Artist', cents: 1199 },
+  creators: { name: 'Mint Creators', cents: 1798 },
+} as const;
+
+export function mintAccess(roles: readonly AlphaRole[]) {
+  const artist = roles.includes('artist');
+  const collector = roles.includes('listener');
+  const both = artist && collector;
+  const current = both ? mintPlans.creators : artist ? mintPlans.artist_pro : collector ? mintPlans.supporter : null;
+  return { artist, collector, both, current, upgradeCents: mintPlans.creators.cents - (current?.cents ?? 0) };
+}
 export interface AlphaContext {
   walkthroughComplete: boolean;
   artistProUntil?: string | null;

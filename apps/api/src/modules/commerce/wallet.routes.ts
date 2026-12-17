@@ -4,7 +4,7 @@ import { env } from '../../config/env.js';
 import { AppError, NotFoundError } from '../../lib/errors.js';
 import { micros } from '../../lib/money.js';
 import { getPrisma } from '../../lib/prisma.js';
-import { actor, creator, https, id, member, page, pageQuery, paging, rateLimit, slug, text, verified } from '../../middleware/alpha.js';
+import { actor, requireCollector, creator, https, id, member, page, pageQuery, paging, rateLimit, slug, text, verified } from '../../middleware/alpha.js';
 import { ensureDatabase } from '../../middleware/async-handler.js';
 import { command, environment, fund, post, royalties, sandboxOnly, serializable, wallet } from '../../services/ledger.js';
 import { attest, offering, rightsSchema } from '../../services/rights.js';
@@ -74,7 +74,7 @@ walletRouter.post('/drops', ...creator, async (req, res) => {
   res.status(201).json({ release });
 });
 
-walletRouter.post(['/drops/:id/purchase', '/drops/:id/buy'], ...member, mutation('drop_purchase', empty, async (tx, key, collectorId, _body, releaseId) => {
+walletRouter.post(['/drops/:id/purchase', '/drops/:id/buy'], ...member, requireCollector, mutation('drop_purchase', empty, async (tx, key, collectorId, _body, releaseId) => {
   const release = await offering(tx, releaseId, collectorId);
   if (release.priceCents !== 25) throw new NotFoundError('This release is not available for $0.25.');
   if (await tx.purchase.findUnique({ where: { collectorId_releaseId: { collectorId, releaseId } } })) throw new AppError('Already purchased', 409, 'ALREADY_OWNED');

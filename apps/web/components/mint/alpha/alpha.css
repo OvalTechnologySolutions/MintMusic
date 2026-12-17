@@ -559,3 +559,55 @@
 .player-shelf .mint-results button { scroll-margin-top: 210px; }
 .player-shelf :focus-visible { scroll-margin-top: 210px; }
 @media (prefers-reduced-motion: reduce) { .player-slider::before { transition: none; } }
+
+.alpha .mint-membership { display: flex; flex-direction: column; gap: 12px; }
+.alpha .mint-membership h2 { margin: 0; }
+.alpha .mint-membership details { margin-bottom: auto; }
+.alpha .mint-membership button { white-space: normal; }
+.alpha .redeem-box { margin: 24px auto; max-width: 560px; text-align: left; }
+.alpha .redeem-box label { font-weight: 650; margin-top: 0; }
+.alpha .redeem-box input { flex: 1 1 210px; min-width: 0; }
+.alpha .redeem-box .alpha-row { flex-wrap: wrap; }
+.alpha .song-stats { overflow-x: auto; }
+.song-stats table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.song-stats th, .song-stats td { text-align: right; padding: 14px 8px; border-bottom: 1px solid #ffffff14; }
+.song-stats thead { color: #9adbbd; font-size: .85rem; }
+.song-stats th:first-child { text-align: left; width: 55%; overflow-wrap: anywhere; }
+.song-stats th small { display: block; padding-top: 4px; }
+.alpha .gift-share { margin: 12px 0; flex-basis: 100%; min-width: 0; }
+.alpha .gift-share code { overflow-wrap: anywhere; color: #9adbbd; }
+.alpha .gift-share .alpha-row { flex-wrap: wrap; }
+.alpha.gift-player {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 16px; min-height: 100svh; text-align: center; padding: 40px 20px;
+  background: radial-gradient(ellipse at 50% 34%, #204d40, #101817 50%, #0b0f10);
+}
+.gift-player p, .gift-player h1 { margin: 0; max-width: 28rem; overflow-wrap: anywhere; }
+.gift-player a { color: #9adbbd; }
+.gift-player audio { width: min(100%, 360px); }
+.gift-player audio[hidden] { display: none; }
+.gift-sleeve {
+  position: relative; width: min(65vw, 32svh, 290px); aspect-ratio: 1;
+  margin: 52px auto 14px; animation: mint-arrive .7s ease-out both;
+}
+.gift-art, .gift-ribbon, .gift-disc { position: absolute; inset: 0; border-radius: 7px; }
+.gift-art { overflow: hidden; box-shadow: 0 24px 38px #0008; background: #182c25; }
+.gift-disc { border-radius: 50%; background: repeating-radial-gradient(#191d1b 0 2px,#080909 3px 4px); transition: transform .8s .3s ease-out; }
+.gift-ribbon {
+  display: grid; place-items: center;
+  background: linear-gradient(90deg, transparent 44%,#82d3ae 44% 56%,transparent 56%),
+              linear-gradient(transparent 44%,#73ba9d 44% 56%,transparent 56%);
+  transition: transform .55s, opacity .45s;
+}
+.gift-ribbon span { width: 28%; aspect-ratio: 1; display: grid; place-items: center; border-radius: 50%; background: #b4f6ce; color: #123626; font-size: 2rem; box-shadow: 0 4px 12px #0005; }
+.unwrapped .gift-ribbon { transform: translateY(-35%) rotate(-12deg) scale(1.2); opacity: 0; }
+.unwrapped .gift-disc { transform: translateY(-22%); }
+@keyframes mint-arrive { from { opacity: 0; transform: translateY(28px) rotate(-8deg); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .gift-sleeve, .gift-ribbon, .gift-disc { animation: none; transition: none; }
+}
+@media (max-width: 580px) {
+  .alpha .song-stats { padding: 12px; }
+  .song-stats thead { font-size: 12px; }
+  .song-stats th, .song-stats td { padding: 12px 4px; }
+}

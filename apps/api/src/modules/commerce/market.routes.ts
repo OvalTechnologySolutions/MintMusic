@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { EDITION_LIMITS } from '@mintmusic/shared';
 import type { CollectorEdition } from '@prisma/client';
-import { actor, creator, id, member, page, pageQuery, paging, text } from '../../middleware/alpha.js';
+import { actor, requireCollector, creator, id, member, page, pageQuery, paging, text } from '../../middleware/alpha.js';
 import { ensureDatabase } from '../../middleware/async-handler.js';
 import { AppError, ForbiddenError, NotFoundError } from '../../lib/errors.js';
 import { micros } from '../../lib/money.js';
@@ -54,7 +54,7 @@ marketRouter.post(['/market/series', '/series'], ...creator, async (req, res) =>
   res.status(201).json({ series: { ...series, available: series.supply } });
 });
 
-marketRouter.post(['/market/series/:id/purchase', '/series/:id/buy'], ...member, mutation('edition_primary', confirmation, async (tx, key, buyer, body, seriesId) => {
+marketRouter.post(['/market/series/:id/purchase', '/series/:id/buy'], ...member, requireCollector, mutation('edition_primary', confirmation, async (tx, key, buyer, body, seriesId) => {
   await tx.$queryRaw`SELECT id FROM collector_series WHERE id = ${seriesId} FOR UPDATE`;
   const series = await tx.collectorSeries.findFirst({ where: { id: seriesId, published: true } });
   if (!series) throw new NotFoundError();
@@ -101,7 +101,7 @@ marketRouter.get(['/market/listings', '/listings'], ensureDatabase, async (req, 
   res.json(page(rows, query.limit));
 });
 
-marketRouter.post(['/market/listings', '/editions/:id/listings'], ...member, mutation('listing', z.object({ editionId: id.optional(), priceCents: price }).strict(), async (tx, _key, sellerId, body, resource, req) => {
+marketRouter.post(['/market/listings', '/editions/:id/listings'], ...member, requireCollector, mutation('listing', z.object({ editionId: id.optional(), priceCents: price }).strict(), async (tx, _key, sellerId, body, resource, req) => {
   const editionId = id.parse(resource || body.editionId);
   if (resource && body.editionId && resource !== body.editionId) throw new AppError('Edition mismatch', 400, 'VALIDATION_ERROR');
   await tx.$queryRaw`SELECT id FROM collector_editions WHERE id = ${editionId} FOR UPDATE`;
@@ -117,13 +117,13 @@ marketRouter.post(['/market/listings', '/editions/:id/listings'], ...member, mut
   return { body: { listing } };
 }));
 
-marketRouter.delete(['/market/listings/:id', '/listings/:id'], ...member, mutation('listing_cancel', empty, async (tx, _key, sellerId, _body, listingId) => {
+marketRouter.delete(['/market/listings/:id', '/listings/:id'], ...member, requireCollector, mutation('listing_cancel', empty, async (tx, _key, sellerId, _body, listingId) => {
   const cancelled = await tx.collectorListing.updateMany({ where: { id: listingId, sellerId, status: 'active' }, data: { status: 'cancelled', cancelledAt: new Date() } });
   if (!cancelled.count) throw new AppError('Listing unavailable', 409, 'LISTING_UNAVAILABLE');
   return { status: 200, body: { listing: await tx.collectorListing.findUnique({ where: { id: listingId }, select: publicListing }) } };
 }));
 
-marketRouter.post(['/market/listings/:id/purchase', '/listings/:id/buy'], ...member, mutation('edition_resale', confirmation, async (tx, key, buyerId, body, listingId) => {
+marketRouter.post(['/market/listings/:id/purchase', '/listings/:id/buy'], ...member, requireCollector, mutation('edition_resale', confirmation, async (tx, key, buyerId, body, listingId) => {
   await tx.$queryRaw`SELECT id FROM collector_listings WHERE id = ${listingId} FOR UPDATE`;
   const listing = await tx.collectorListing.findFirst({ where: { id: listingId, status: 'active' }, include: { edition: { include: { series: true } } } });
   if (!listing || listing.edition.ownerId !== listing.sellerId) throw new AppError('Listing unavailable', 409, 'LISTING_UNAVAILABLE');

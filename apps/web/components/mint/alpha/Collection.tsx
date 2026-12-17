@@ -1,5 +1,7 @@
 'use client';
 
+import { useSearchParams } from 'next/navigation';
+import { replacePageOption } from './client';
 import { useRef, useState } from 'react';
 import { CoverArt } from '../player/CoverArt';
 import { ReleaseExtras } from './ReleaseExtras';
@@ -43,7 +45,8 @@ export function Collection({ items: all, player, inspect, remove, liked, setLike
   remove: (hook: SavedHook) => void;
 }) {
   const items = all.filter(item => ('savedAt' in item) === liked);
-  const [layout, setLayout] = useState<typeof layouts[number]>('Grid');
+  const params = useSearchParams();
+  const layout = layouts.find(value => value === params.get('layout')) ?? 'Grid';
   const [album, setAlbum] = useState<Recording>();
   const tracklist = useRef<HTMLDialogElement>(null);
   const shelf = useRef<HTMLDivElement>(null);
@@ -59,7 +62,7 @@ export function Collection({ items: all, player, inspect, remove, liked, setLike
     <div className="collection-heading">
       <h2>Collection</h2>
       <div className="collection-layout" role="group" aria-label="Collection view">
-        {layouts.map(name => <button key={name} aria-pressed={layout === name} onClick={() => setLayout(name)}>{name}</button>)}
+        {layouts.map(name => <button key={name} aria-pressed={layout === name} onClick={() => replacePageOption('layout', name)}>{name}</button>)}
       </div>
     </div>
     <div className="collection-tools">
@@ -83,9 +86,9 @@ export function Collection({ items: all, player, inspect, remove, liked, setLike
         const added = edition ? item.acquiredAt : 'savedAt' in item ? item.savedAt : item.purchasedAt;
         const title = edition ? item.title : item.title.replace(item.creatorName + ' — ', '');
         const start = edition ? -1 : queue.findIndex(track =>
-          track.releaseId === item.releaseId && track.kind === (item.type === 'hook' ? 'hook' : 'full'));
-        const current = !edition && item.releaseId === player.session?.releaseId && queue[start]?.kind === player.session.kind;
-        return <div className="collection-piece" key={edition ? item.id : kind + item.releaseId}>
+          track.releaseId === item.releaseId && (!item.trackId || item.trackId === track.trackId) && track.kind === (item.type === 'hook' ? 'hook' : 'full'));
+        const current = !edition && item.releaseId === player.session?.releaseId && (!item.trackId || item.trackId === player.session.trackId) && queue[start]?.kind === player.session.kind;
+        return <div className="collection-piece" key={edition ? item.id : kind + item.releaseId + (item.trackId ?? '')}>
           <button className="collection-tile" aria-label={(edition ? 'Inspect ' : hasTracks ? 'Open tracklist for ' : 'Play ') + title}
             aria-haspopup={edition || hasTracks ? 'dialog' : undefined}
             onClick={() => {
@@ -112,7 +115,7 @@ export function Collection({ items: all, player, inspect, remove, liked, setLike
               {item.gifted && <p>Gifted to you</p>}
               {'savedAt' in item ? <button disabled={player.saving} onClick={() => remove(item)}>Unlike hook</button> :
                 hasTracks ? item.tracks!.map(track => <Download key={track.id} id={item.releaseId} track={track} />) :
-                <Download id={item.releaseId} />}
+                <Download id={item.releaseId} track={item.trackId ? { id: item.trackId, title: item.title } : undefined} />}
               <ReleaseExtras media={item} stop={player.stop} />
             </>}
           </details>

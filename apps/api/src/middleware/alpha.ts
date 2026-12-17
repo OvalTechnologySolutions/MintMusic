@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { env } from '../config/env.js';
 import { AppError } from '../lib/errors.js';
 import { getPrisma } from '../lib/prisma.js';
+import { alphaAccess } from '../services/alpha-access.js';
 import { hash, type Tx } from '../services/ledger.js';
 import { ensureDatabase } from './async-handler.js';
 import { type AuthedRequest, requireInternalUser } from './internal-auth.js';
@@ -29,10 +30,18 @@ export const existing: RequestHandler = async (req, _res, next) => {
   if (!user) throw new AppError('Unauthorized', 401, 'UNAUTHORIZED');
   next();
 };
-export const requireMember: RequestHandler = async (req, _res, next) => {
+export const requireMember: RequestHandler = async (req, res, next) => {
   if (env.ALPHA_INVITE_REQUIRED) {
-    const invite = await (await getPrisma()).alphaCohortInvite.findFirst({ where: { redeemedById: actor(req), revokedAt: null, expiresAt: { gt: new Date() } } });
-    if (!invite) throw new AppError('Alpha invitation required', 403, 'ALPHA_ACCESS_REQUIRED');
+    const access = await alphaAccess(await getPrisma(), actor(req));
+    res.locals.alphaAccess = access;
+    if (!access.invite) throw new AppError('Alpha invitation required', 403, 'ALPHA_ACCESS_REQUIRED');
+  }
+  next();
+};
+export const requireCollector: RequestHandler = async (req, res, next) => {
+  if (env.ALPHA_SANDBOX_MODE && env.ALPHA_INVITE_REQUIRED) {
+    const access = res.locals.alphaAccess ?? await alphaAccess(await getPrisma(), actor(req));
+    if (!access.collector) throw new AppError('Mint Collector or Mint Creators required.', 403, 'COLLECTOR_REQUIRED');
   }
   next();
 };

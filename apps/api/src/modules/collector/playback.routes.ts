@@ -24,8 +24,15 @@ export const startPlayback: RequestHandler = async (req, res) => {
   const release = await db.release.findUnique({ where: { id: releaseId }, include: {
     purchases: { where: { collectorId: userId }, select: { id: true } }, mediaAsset: true, tracks: { include: { mediaAsset: true } },
   } });
-  if (!release || (!release.published && !release.purchases.length)) throw new NotFoundError();
-  if (kind === 'full' && !release.purchases.length && (release.streamPolicy !== 'public_full' || !release.rightsAttestedAt)) throw new ForbiddenError('Purchase required');
+  if (env.ALPHA_SANDBOX_MODE && env.ALPHA_INVITE_REQUIRED && !res.locals.alphaAccess?.collector &&
+      !(res.locals.alphaAccess?.artist && release?.creatorId === userId)) {
+    throw new ForbiddenError('Mint Collector or Mint Creators required.');
+  }
+  const giftedTrack = input.trackId && kind === 'full' && await db.songGift.findFirst({
+    where: { releaseId, trackId: input.trackId, claimedById: userId }, select: { id: true },
+  });
+  if (!release || (!release.published && !release.purchases.length && !giftedTrack)) throw new NotFoundError();
+  if (kind === 'full' && !giftedTrack && !release.purchases.length && (release.streamPolicy !== 'public_full' || !release.rightsAttestedAt)) throw new ForbiddenError('Purchase required');
   const trackId = input.trackId ?? (kind === 'hook' ? release.hookTrackId ?? undefined : undefined);
   if (kind === 'hook' && (!release.published || trackId !== (release.hookTrackId ?? undefined))) throw new NotFoundError();
   const asset = trackId ? release.tracks.find(track => track.id === trackId)?.mediaAsset : release.mediaAsset;
@@ -46,7 +53,7 @@ export const startPlayback: RequestHandler = async (req, res) => {
     response.streamUrl = drm.manifestUrl;
     response.mimeType = drm.mimeType;
     response.drm = { system: drmSystem, manifestUrl: drm.manifestUrl, contentId: drm.contentId, licenseUrl: drm.licenseUrl, fairplayCertificateUrl: drm.fairplayCertificateUrl };
-  } else if (env.NODE_ENV !== 'production' || release.streamPolicy === 'public_full') {
+  } else if (env.NODE_ENV !== 'production' || release.streamPolicy === 'public_full' || (env.ALPHA_SANDBOX_MODE && (giftedTrack || release.purchases.length))) {
     response.streamUrl = await presignRead(asset.streamKey ?? asset.storageKey, env.PLAYBACK_TOKEN_TTL_SECONDS);
   } else throw new AppError('Protected playback unavailable', 503, 'PLAYBACK_UNAVAILABLE');
   await serializable(async tx => {

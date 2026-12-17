@@ -5,7 +5,7 @@ const steps = {
   Discover: ['Find your sound', 'Try an artist, song, genre or city. Play a result to hear it in the same player.'],
   Collection: ['Keep your favorites', 'Slide to Collection in Mint Player. Scroll below the player to explore owned music or open Liked for your saved hooks.'],
   Market: ['Explore limited editions', 'Open an edition to see its artwork, price and how many are left.'],
-  'Artist Dashboard': ['Meet your Artist Dashboard', 'Review earnings and manage your press kit here. Use the switch above to return to collector view anytime.'],
+  'Artist Dashboard': ['Meet your Artist Dashboard', 'Review earnings and manage your press kit here.'],
   'Artist page': ['Your public page', 'Preview your page as a collector. Add links, choose which drops to show and set your hooks.'],
   'Drop music': ['Share a release', 'Choose a single, EP or album. Add your cover art and pick a 15-second preview for Discover.'],
   'Merch & physical': ['Set up a merch drop', 'Link vinyl, CDs or merch to a published release and add a link to your shop.'],
@@ -16,14 +16,14 @@ type Tab = keyof typeof steps;
 const listening: Tab[] = ['Mint Player', 'Collection', 'Discover', 'Market'];
 const creating: Tab[] = ['Artist Dashboard', 'Artist page', 'Drop music', 'Merch & physical'];
 
-export function Walkthrough({ tab, approved, navigate, dismiss }: {
-  tab: Tab; approved: boolean; navigate: (tab: Tab, artist: boolean) => void; dismiss: () => void;
+export function Walkthrough({ tab, approved, collector, navigate, dismiss }: {
+  tab: Tab; approved: boolean; collector: boolean; navigate: (tab: Tab, artist: boolean) => void; dismiss: () => void;
 }) {
-  const route: Tab[] = [...listening, ...(approved ? creating : []), 'Account'];
+  const route: Tab[] = [...(collector ? listening : []), ...(approved ? creating : []), 'Account'];
   const index = route.indexOf(tab);
   const [title, tip] = steps[tab];
   function go(destination: Tab) {
-    navigate(destination, creating.includes(destination));
+    navigate(destination, !collector || creating.includes(destination));
     window.scrollTo(0, 0);
   }
   useEffect(() => {
@@ -45,7 +45,7 @@ export function Walkthrough({ tab, approved, navigate, dismiss }: {
       {index > 0 && <button onClick={() => go(route[index - 1])}>Back</button>}
       <button className="primary" onClick={() => {
         if (index + 1 < route.length) go(route[index + 1]);
-        else { dismiss(); go('Mint Player'); }
+        else { dismiss(); go(route[0]); }
       }}>{index + 1 === route.length ? 'Finish' : 'Next →'}</button>
     </div>
   </aside>;

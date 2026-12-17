@@ -456,4 +456,80 @@ describe.runIf(Boolean(database))('isolated alpha database', () => {
     expect(rows.filter((row: { id: string }) => row.id === hook)).toHaveLength(1);
     expect(await history(seller)).not.toContainEqual(expect.objectContaining({ id: hook }));
   });
+  it('separates sponsored passes, checks upgrade prices and gives the combined code both views', async () => {
+    await db.alphaRateLimit.deleteMany();
+    const enroll = async (name: string, allowedRoles: ('artist' | 'listener' | 'buyer')[], plan: string) => {
+      const code = randomUUID().toUpperCase();
+      await db.user.create({ data: { id: name, name, provider: 'fixture', providerAccountId: name, email: name + '@example.invalid' } });
+      await db.alphaCohortInvite.create({ data: { issuedById: reviewer, reusable: true, cohort: 'alpha-' + name,
+        tokenHash: createHash('sha256').update(code).digest('hex'), expiresAt: new Date(Date.now() + 86400000), allowedRoles } });
+      return (await purchase('alpha/redeem', { code, plan }, name).expect(200)).body;
+    };
+    const artistOnly = await enroll('artist', ['artist','listener','buyer'], 'artist_pro');
+    expect(artistOnly.allowedRoles).toEqual(['artist']);
+    await get('collection', 'artist').expect(403);
+    await purchase('playback/sessions', { releaseId: 'lagos-alte-1', kind: 'hook' }, 'artist').expect(403);
+    await purchase('alpha/role', { role: 'listener' }, 'artist').expect(403);
+    const gift = await purchase('gifts', { releaseId: 'lagos-alte-1' }, artist).expect(201);
+    await purchase('gifts/claim', { code: gift.body.code }, 'artist').expect(200);
+    await get('collection', 'artist').expect(403);
+    await get('artist-page/songs', 'artist').expect(200);
+    const listener = await enroll('listener', ['listener','buyer'], 'supporter');
+    expect(listener.supporter).toBe(true);
+    await get('artist-page/songs', 'listener').expect(403);
+    await purchase('alpha/plan', { plan: 'creators', expectedCents: 599 }, 'listener').expect(403);
+    await purchase('alpha/plan', { plan: 'creators', expectedCents: 1199 }, 'listener').expect(200);
+    await purchase('alpha/plan', { plan: 'creators', expectedCents: 599 }, 'artist').expect(200);
+    const both = await enroll('creators', ['listener','buyer','artist'], 'creators');
+    expect(both.supporter).toBe(true);
+    expect(both.artistProUntil).toBeTruthy();
+    for (const name of ['artist','listener','creators']) {
+      await get('collection', name).expect(200);
+      await get('artist-page/songs', name).expect(200);
+      expect(await db.monthlyPayoutPool.count({ where: { subscription: { userId: name } } })).toBe(1);
+    }
+  });
+
+  it('removes only the expired component of a combined membership', async () => {
+    await db.supporterSubscription.update({ where: { userId: 'artist' }, data: { periodEnd: new Date() } });
+    expect((await get('alpha/me', 'artist')).body.allowedRoles).toEqual(['artist']);
+    await get('collection', 'artist').expect(403);
+    await get('artist-page/songs', 'artist').expect(200);
+    await db.alphaCohortInvite.update({ where: { redeemedById: 'listener' }, data: { artistProUntil: new Date() } });
+    expect((await get('alpha/me', 'listener')).body.allowedRoles).toEqual(['listener','buyer']);
+    await get('collection', 'listener').expect(200);
+    await get('artist-page/songs', 'listener').expect(403);
+  });
+
+  it('previews without claiming, saves to a new account before plan selection and prevents reuse', async () => {
+    const releaseId = 'lagos-alte-1';
+    await purchase('gifts', { releaseId }, 'artist-london-grime').expect(404);
+    const { code } = (await purchase('gifts', { releaseId }, artist).expect(201)).body;
+    const preview = await request(app).post('/v1/gifts/preview').send({ code }).expect(200);
+    const stream = new URL(preview.body.streamUrl);
+    await request(app).get(stream.pathname + stream.search).expect(200);
+    const name = 'gift-guest';
+    await db.user.create({ data: { id: name, name, email: name + '@example.invalid', provider: 'fixture', providerAccountId: name } });
+    await purchase('gifts/claim', { code }, name).expect(200);
+    await purchase('gifts/claim', { code }, name).expect(200);
+    await purchase('gifts/claim', { code }, seller).expect(404);
+    await request(app).post('/v1/gifts/preview').send({ code }).expect(404);
+    expect(await db.purchase.count({ where: { collectorId: name, releaseId, gifted: true } })).toBe(1);
+    await get('collection', name).expect(403);
+  });
+
+  it('gifts only the specified album track and counts a successful download', async () => {
+    const releaseId = 'lagos-alte-album';
+    const [track, other] = await db.track.findMany({ where: { releaseId }, orderBy: { trackNumber: 'asc' } });
+    const { code } = (await purchase('gifts', { releaseId, trackId: track.id }, artist).expect(201)).body;
+    await purchase('gifts/claim', { code }, 'creators').expect(200);
+    expect((await get('collection','creators')).body.items[0]).toMatchObject({ trackId: track.id, gifted: true });
+    await purchase('playback/sessions', { releaseId, trackId: track.id }, 'creators').expect(200);
+    await purchase('playback/sessions', { releaseId, trackId: other.id }, 'creators').expect(403);
+    await get('collection/' + releaseId + '/download?trackId=' + other.id, 'creators').expect(404);
+    await get('collection/' + releaseId + '/download?trackId=' + track.id, 'creators').expect(200);
+    const songs = (await get('artist-page/songs', artist)).body.songs;
+    expect(songs.find((s: {id: string}) => s.id === track.id).downloads).toBeGreaterThan(0);
+    await get('artist-page/songs', buyer).expect(403);
+  });
 });

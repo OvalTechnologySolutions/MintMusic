@@ -38,7 +38,7 @@ epkRouter.get('/analytics/heatmap', ...creator, async (req, res) => {
   const db = await getPrisma();
   if (environment === 'sandbox' && !await db.alphaCohortInvite.findFirst({
     where: { redeemedById: actor(req), revokedAt: null, expiresAt: { gt: new Date() }, artistProUntil: { gt: new Date() } },
-  })) throw new AppError('Artist Pro is required for listener demand.', 403, 'PRO_REQUIRED');
+  })) throw new AppError('Mint Artist is required for listener demand.', 403, 'PRO_REQUIRED');
   res.json(await demand(db, actor(req), period.parse(req.query).days));
 });
 epkRouter.get('/analytics/earnings', ...creator, async (req, res) => {

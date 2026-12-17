@@ -13,7 +13,7 @@ export function Landing({ demo, returning, refresh }: { demo: boolean; returning
     try {
       if (!demo) {
         const redirect = new URL(window.location.href);
-        redirect.searchParams.delete('plans');
+        redirect.searchParams.delete('panel');
         await signIn(account, { redirectTo: redirect.toString() });
         return;
       }

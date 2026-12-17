@@ -1,5 +1,7 @@
+import { SendGift } from './Gifts';
 import { useRef, useState } from 'react';
-import { api, useData, type Collect } from './client';
+import { useSearchParams } from 'next/navigation';
+import { api, replacePageOption, useData, type Collect } from './client';
 import { ArtistIcon, PublicArtist, type ArtistInfo, type Drop } from './Discover';
 import { thumbnail } from './Profile';
 import { waitForMedia } from './ArtistTools';
@@ -30,7 +32,7 @@ export function ArtistEditor({ artistId, player, refresh, collect }: { collect: 
     } catch (error) { setMessage((error as Error).message); }
     finally { setBusy(false); }
   }
-  const [preview, setPreview] = useState(false);
+  const preview = useSearchParams().get('preview') === 'artist';
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -55,7 +57,7 @@ export function ArtistEditor({ artistId, player, refresh, collect }: { collect: 
 
   return <>
     <div className="collection-heading"><h1>Artist page</h1>
-      <button disabled={busy} onClick={() => setPreview(!preview)}>{preview ? 'Back to editor' : 'Collector preview'}</button>
+      <button disabled={busy} onClick={() => replacePageOption('preview', preview ? null : 'artist')}>{preview ? 'Back to editor' : 'Collector preview'}</button>
     </div>
     {preview && <PublicArtist collect={collect} artistId={artistId} player={player} revision={0} />}
     <dialog ref={modal} aria-label="Hook preview" onClose={() => clip.current?.pause()}>
@@ -76,13 +78,15 @@ export function ArtistEditor({ artistId, player, refresh, collect }: { collect: 
           {!inventory.data.releases.length && <p>Publish a release in Drop music to manage it here.</p>}
           {inventory.data.releases.map(release => <article key={release.id}>
             <div className="page-row"><strong>{release.title}</strong>{visibility(release, { releaseId: release.id })}</div>
+            {!release.tracks.length && release.mediaAsset && <SendGift releaseId={release.id} title={release.title} />}
             <details open={opened.includes(release.id)} onToggle={event => {
               const open = event.currentTarget.open;
               setOpened(ids => open === ids.includes(release.id) ? ids : open ? [...ids, release.id] : ids.filter(id => id !== release.id));
             }}><summary>Edit hooks · {release.tracks.length || 1}</summary>
               {(release.tracks.length ? release.tracks : [release]).map(song => {
                 const asset = song.mediaAsset;
-                if (!asset?.durationMs || asset.durationMs < 15000) return <p key={song.id}>{song.title} · Requires at least 15 seconds of audio.</p>;
+                const gift = release.tracks.length && asset ? <SendGift releaseId={release.id} trackId={song.id} title={song.title} /> : null;
+                if (!asset?.durationMs || asset.durationMs < 15000) return <div key={song.id}><p>{song.title} · Requires at least 15 seconds of audio.</p>{gift}</div>;
                 return <form key={song.id} className="page-row" onSubmit={event => {
                   event.preventDefault();
                   const startMs = Math.round(Number(new FormData(event.currentTarget).get('start')) * 1000);
@@ -99,6 +103,7 @@ export function ArtistEditor({ artistId, player, refresh, collect }: { collect: 
                   {!!release.tracks.length && (song.id === release.hookTrackId ? <small>Mint Player hook</small> :
                     <button type="button" disabled={asset.hookStatus !== 'ready'}
                       onClick={() => change({ releaseId: release.id, trackId: song.id })}>Use in Mint Player</button>)}
+                  {gift}
                 </form>;
               })}
             </details>

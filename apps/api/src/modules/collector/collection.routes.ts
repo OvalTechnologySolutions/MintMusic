@@ -10,14 +10,14 @@ import { getPrisma } from '../../lib/prisma.js';
 import { asyncHandler, ensureDatabase } from '../../middleware/async-handler.js';
 import type { AuthedRequest } from '../../middleware/internal-auth.js';
 import { requireInternalUser } from '../../middleware/internal-auth.js';
-import { actor, id, member, requireAlphaIfSandbox } from '../../middleware/alpha.js';
+import { actor, id, member, requireAlphaIfSandbox, requireCollector } from '../../middleware/alpha.js';
 import { startPlayback, recordPlay } from './playback.routes.js';
 import { routeParam } from '../../lib/route-param.js';
 import { NotFoundError } from '../../lib/errors.js';
 
 export const collectionRouter = Router();
 
-collectionRouter.use(requireInternalUser, ensureDatabase, requireAlphaIfSandbox);
+collectionRouter.use(requireInternalUser, ensureDatabase, requireAlphaIfSandbox, requireCollector);
 
 // A free claim never enters the wallet checkout path, even if the price changes.
 collectionRouter.put('/:id/free', ...member, async (req, res) => {
@@ -55,8 +55,17 @@ collectionRouter.get(
       },
     });
 
+    const gifts = await db.songGift.findMany({
+      where: { claimedById: req.userId!, trackId: { not: null }, release: { purchases: { none: { collectorId: req.userId! } } } },
+      include: { track: true, release: { include: { creator: { include: { creatorProfile: true } } } } },
+    });
+    const singles = gifts.map(({ release, track, claimedAt }) => ({
+      releaseId: release.id, trackId: track!.id, type: 'single', title: track!.title, coverUrl: release.coverUrl,
+      creatorName: release.creator.creatorProfile?.displayName ?? release.creator.name,
+      priceCents: 0, purchasedAt: claimedAt!, gifted: true,
+    }));
     res.json({
-      items: purchases.map((p) => ({
+      items: [...singles, ...purchases.map((p) => ({
         releaseId: p.releaseId,
         title: p.release.title,
         type: p.release.type,
@@ -65,7 +74,7 @@ collectionRouter.get(
         soundcloudUrl: p.release.soundcloudUrl, appleMusicUrl: p.release.appleMusicUrl,
         priceCents: p.release.priceCents,
         creatorName: p.release.creator.creatorProfile?.displayName ?? p.release.creator.name,
-        gifted: p.gifted, purchasedAt: p.purchasedAt.toISOString(),
+        gifted: p.gifted, purchasedAt: p.purchasedAt,
         tracks:
           p.release.tracks.length > 0
             ? p.release.tracks.map((t) => ({
@@ -74,7 +83,7 @@ collectionRouter.get(
                 trackNumber: t.trackNumber,
               }))
             : undefined,
-      })),
+      }))].sort((a, b) => b.purchasedAt.getTime() - a.purchasedAt.getTime()),
     });
   })
 );
@@ -140,10 +149,10 @@ collectionRouter.put('/hooks/:id', async (req: AuthedRequest, res) => {
   const db = await getPrisma();
   const releaseId = routeParam(req.params.id);
   const userId = req.userId!;
-  const release = await db.release.findFirst({ where: { id: releaseId, ...availableHook }, select: { id: true } });
+  const release = await db.release.findFirst({ where: { id: releaseId, ...availableHook }, select: { id: true, hookTrackId: true } });
   if (!release) throw new NotFoundError('Hook unavailable');
   await db.savedHook.upsert({
-    where: { userId_releaseId: { userId, releaseId } }, update: {}, create: { userId, releaseId },
+    where: { userId_releaseId: { userId, releaseId } }, update: {}, create: { userId, releaseId, trackId: release.hookTrackId },
   });
   res.json({ saved: true });
 });
@@ -178,19 +187,25 @@ collectionRouter.get(
 collectionRouter.get('/:id/download', async (req: AuthedRequest, res) => {
   const { trackId } = z.object({ trackId: z.string().min(1).max(128).optional() }).strict().parse(req.query);
   const db = await getPrisma();
-  const purchase = await db.purchase.findUnique({
-    where: { collectorId_releaseId: { collectorId: req.userId!, releaseId: routeParam(req.params.id) } },
-    select: { release: { select: { creatorId: true, title: true, mediaAsset: true,
-      tracks: { where: { id: trackId }, select: { title: true, mediaAsset: true }, take: 1 } } } },
+  const releaseId = routeParam(req.params.id);
+  const release = await db.release.findFirst({
+    where: { id: releaseId, OR: [{ purchases: { some: { collectorId: req.userId! } } },
+      ...(trackId ? [{ gifts: { some: { claimedById: req.userId!, trackId } } }] : [])] },
+    select: { creatorId: true, title: true, mediaAsset: true,
+      tracks: { where: { id: trackId }, select: { title: true, mediaAsset: true }, take: 1 } },
   });
-  if (!purchase) throw new NotFoundError('Purchase required');
-  const { release } = purchase;
+  if (!release) throw new NotFoundError('Purchase required');
   const song = trackId ? release.tracks[0] : release;
   const asset = song?.mediaAsset;
   if (!asset || asset.privateProof || asset.creatorId !== release.creatorId || asset.processingStatus !== 'ready' ||
       asset.drmStatus !== 'none' || !asset.mimeType.startsWith('audio/')) throw new NotFoundError('Recording unavailable');
   const title = song.title.replace(/[^\p{L}\p{N} ._-]/gu, '_').slice(0, 120);
   res.set('Cache-Control', 'private, no-store');
+  res.once('finish', () => {
+    if (res.statusCode === 200) {
+      void db.songDownload.create({ data: { releaseId, trackId } }).catch(() => console.warn('Download count unavailable'));
+    }
+  });
   if (asset.isDemo) {
     sandboxOnly();
     if (/^local-audio\/[a-f0-9-]+\/full\.mp3$/.test(asset.storageKey)) {

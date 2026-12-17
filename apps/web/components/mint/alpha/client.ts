@@ -66,3 +66,11 @@ export type Checkout = (order: Order) => void;
 export const price = (cents: number) => '$' + (cents / 100).toFixed(2);
 
 export type Collect = (release: { releaseId: string; title: string; priceCents: number }) => void;
+
+/** Keep explicit page choices in this tab's URL without reloading the audio player. */
+export function replacePageOption(key: string, value: string | null) {
+  const url = new URL(window.location.href);
+  if (value) url.searchParams.set(key, value);
+  else url.searchParams.delete(key);
+  if (url.href !== window.location.href) window.history.replaceState(null, '', url);
+}

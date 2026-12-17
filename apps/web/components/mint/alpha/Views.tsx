@@ -1,9 +1,10 @@
 'use client';
 
 import { useRef, useState } from 'react';
+import { RedeemCode } from './Gifts';
 import { DeleteAccount } from './DeleteAccount';
 import { signOut } from 'next-auth/react';
-import { formatUsdMicros, TERMS_VERSION, type AlphaContext, type BookingInquiryDto, type CollectionItem, type DemandMetrics,
+import { mintAccess, formatUsdMicros, TERMS_VERSION, type AlphaContext, type BookingInquiryDto, type CollectionItem, type DemandMetrics,
   type EditionDetailResponse, type EpkInput, type LicenseSummary, type ListingDto, type Page, type SeriesSummary,
   type SupporterStatusResponse, type WalletDto, type WalletEarnings, type WalletTransactionDto, type VerificationSummary } from '@mintmusic/shared';
 import { api, ApiFailure, price, useData, usePages, type Checkout } from './client';
@@ -94,9 +95,10 @@ function Resale({ row, checkout }: { row: ListingDto; checkout: Checkout }) {
       details: '85% to seller · 10% artist royalty · 5% platform fee.' })}>Buy · {price(row.priceCents)}</button></div>;
 }
 
-export function Account({ children, context, reload, checkout, revision, wallet, plans }: Commerce & {
-  children: React.ReactNode; context: AlphaContext & { fixture: boolean }; reload: () => void; wallet?: WalletDto; plans: () => void;
+export function Account({ children, context, reload, refresh, checkout, revision, wallet, plans }: Commerce & {
+  children: React.ReactNode; refresh: () => void; context: AlphaContext & { fixture: boolean }; reload: () => void; wallet?: WalletDto; plans: () => void;
 }) {
+  const access = mintAccess(context.allowedRoles);
   const history = useData<Page<WalletTransactionDto>>('wallet/transactions', revision);
   const pass = useData<SupporterStatusResponse>('supporter/me', revision);
   const subscription = pass.data?.subscription;
@@ -109,16 +111,21 @@ export function Account({ children, context, reload, checkout, revision, wallet,
         {history.data?.items.length === 0 && <p>No transactions yet.</p>}
         {history.data?.items.map(row => <p key={row.id}>{row.kind.replaceAll('_', ' ')} · {formatUsdMicros(row.deltaMicros)}</p>)}</details>
     </article>
-    <article>{context.sandbox && <div className="alpha-row"><button onClick={plans}>View plans</button>
-      {context.artistProUntil && <small>Artist Pro until {new Date(context.artistProUntil).toLocaleDateString()}</small>}</div>}
-    <small>Supporter pass</small><h2>$5.99 per month</h2>
-    <details><summary>Pass details</summary><p>70% follows your eligible listening. Cancel before renewal.</p>
-      <Status resource={pass} />{pass.data && (subscription?.status === 'active' ? <>
-      <p>{subscription.cancelAtPeriodEnd ? 'Ends' : 'Renews'} {new Date(subscription.periodEnd).toLocaleDateString()}</p>
-      {pass.data.allocationPreview.map(row => <p key={row.releaseId}>{row.releaseId} · {formatUsdMicros(row.amountMicros)}</p>)}
-      {!subscription.cancelAtPeriodEnd && <button onClick={() => checkout({ title: 'Stop renewal', details: 'Your current paid period stays active.', path: 'supporter/cancel', body: {}, cents: 0 })}>Cancel renewal</button>}</> :
-      <button onClick={() => checkout({ title: 'Supporter pass', details: 'Renews monthly from your wallet for $5.99 until cancelled.', path: 'supporter/subscribe', body: {}, cents: 599 })}>Subscribe</button>)}
-    </details></article>
+    <article className="mint-membership"><small>{access.current?.name}</small>
+      <h2>{price(access.current?.cents ?? 0)} per month</h2>
+      <details><summary>Pass details</summary>
+        {context.artistProUntil && <p>Mint Artist until {new Date(context.artistProUntil).toLocaleDateString()}</p>}
+        {access.collector && <><p>70% of the collector fee follows your eligible listening.</p>
+          <Status resource={pass} />
+          {subscription?.status === 'active' && <>
+            <p>{subscription.cancelAtPeriodEnd ? 'Ends' : 'Renews'} {new Date(subscription.periodEnd).toLocaleDateString()}</p>
+            {pass.data?.allocationPreview.map(row => <p key={row.releaseId}>{row.releaseId} · {formatUsdMicros(row.amountMicros)}</p>)}
+            {!subscription.cancelAtPeriodEnd && <button onClick={() => checkout({ title: 'Stop renewal', details: 'Your current paid period stays active.', path: 'supporter/cancel', body: {}, cents: 0 })}>Cancel renewal</button>}
+          </>}</>}
+      </details>
+      {!access.both && <button className="primary" onClick={plans}>Join Creators Pass · {price(access.upgradeCents)}</button>}
+      <button onClick={plans}>View plans</button>
+    </article>
     <article><small>{context.fixture ? 'Demo account' : context.cohort}</small><h2>Alpha feedback</h2>
       <form onSubmit={async event => {
         event.preventDefault();
@@ -129,8 +136,9 @@ export function Account({ children, context, reload, checkout, revision, wallet,
       <p role="status">{notice}</p>
     </article></div>
     {children}
+    <RedeemCode reload={reload} refresh={refresh} />
     <button type="button" className="account-sign-out" onClick={async () => {
-      if (!context.fixture) return signOut();
+      if (!context.fixture) return signOut({ redirectTo: '/' });
       try { await api('alpha/demo-account', { account: 'logout' }); reload(); }
       catch (error) { setNotice((error as Error).message); }
     }}>Sign out</button>
@@ -139,6 +147,7 @@ export function Account({ children, context, reload, checkout, revision, wallet,
 }
 
 export function Artist({ fixture, revision, pro, plans }: { fixture: boolean; revision: number; pro: boolean; plans: () => void }) {
+  const songs = useData<{ songs: { id: string; title: string; release: string; saves: number; collects: number; downloads: number }[] }>('artist-page/songs', revision);
   const earnings = useData<WalletEarnings>('analytics/earnings', revision);
   const demand = useData<DemandMetrics>(pro ? 'analytics/heatmap' : null, revision);
   const epk = useData<{ epk: EpkInput }>('epks/me');
@@ -147,10 +156,19 @@ export function Artist({ fixture, revision, pro, plans }: { fixture: boolean; re
   const [notice, setNotice] = useState('');
   if (earnings.error instanceof ApiFailure && earnings.error.status === 403) return <p>Artist tools require an approved creator account.</p>;
   return <><h1>Artist Dashboard</h1>{fixture && <p>Sandbox artist · Indigo Garden</p>}
+    <article className="song-stats"><h2>Your songs</h2>
+      <Status resource={songs} />
+      {songs.data && (songs.data.songs.length ? <table>
+        <thead><tr><th>Song</th><th>Saves</th><th>Collects</th><th>Downloads</th></tr></thead>
+        <tbody>{songs.data.songs.map(song => <tr key={song.id}>
+          <th scope="row">{song.title}{song.release && <small>{song.release}</small>}</th>
+          <td>{song.saves}</td><td>{song.collects}</td><td>{song.downloads}</td>
+        </tr>)}</tbody></table> : <p>Your published songs will appear here.</p>)}
+    </article>
     <div className="alpha-grid"><article><small>Net earnings · 30 days</small><Status resource={earnings} />
       {earnings.data && <><h2>{formatUsdMicros(earnings.data.netMicros)}</h2>{Object.entries(earnings.data.byChannel).map(([key, amount]) =>
         <p key={key}>{key.replaceAll('_', ' ')} · {formatUsdMicros(amount!)}</p>)}</>}</article>
-    <article><small>Listener demand</small>{pro ? <Status resource={demand} /> : <><p>See which cities are listening with Artist Pro.</p><button onClick={plans}>View plans</button></>}
+    <article><small>Listener demand</small>{pro ? <Status resource={demand} /> : <><p>See which cities are listening with Mint Artist.</p><button onClick={plans}>View plans</button></>}
       {demand.data && <><h2>{demand.data.conversions} / {demand.data.hookStarts} hooks expanded</h2>
         {demand.data.cities.map(row => <p key={row.countryCode + row.city}>{row.city}, {row.countryCode} · {row.listeners} listeners</p>)}<p>Cities with fewer than five listeners are hidden.</p></>}</article>
     <article><small>Human verification</small><Status resource={verification} /><h2>{verification.data?.verification?.status ?? 'Not submitted'}</h2>

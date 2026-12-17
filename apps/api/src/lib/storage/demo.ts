@@ -53,7 +53,10 @@ demoRouter.get('/demo/media/:id/:kind', ensureDatabase, async (req, res) => {
   if (!asset?.durationMs) throw new NotFoundError();
   const hook = claims.kind === 'hook';
   if (hook && asset.hookStatus !== 'ready') throw new NotFoundError();
-  if (!hook && !await db.playbackSession.findFirst({ where: { id: claims.sessionId, userId: claims.sub, mediaAssetId: asset.id,
+  if (!hook && claims.sub === 'gift') {
+    if (!await db.songGift.findFirst({ where: { id: claims.sessionId, releaseId: claims.releaseId,
+      release: { published: true }, claimedById: null, expiresAt: { gt: new Date() } } })) throw new ForbiddenError();
+  } else if (!hook && !await db.playbackSession.findFirst({ where: { id: claims.sessionId, userId: claims.sub, mediaAssetId: asset.id,
     tokenHash: hashToken(token), kind: 'full', expiresAt: { gt: new Date() }, ...(env.ALPHA_INVITE_REQUIRED ? { user: { invite: { revokedAt: null, expiresAt: { gt: new Date() } } } } : {}) } })) throw new ForbiddenError();
   if (asset.storageKey.startsWith('local-audio/')) {
     const key = hook ? asset.hookStorageKey : asset.storageKey;

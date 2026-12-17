@@ -8,7 +8,7 @@ export type Selection = { fromCollection?: boolean; priceCents?: number; release
 export type QueueTrack = Selection & { kind: 'hook' | 'full' };
 type Session = Selection & PlaybackTokenResponse & { kind: 'hook' | 'full' };
 
-export function usePlayer() {
+export function usePlayer(collector = true) {
   const audio = useRef<HTMLAudioElement>(null);
   const active = useRef<Session | null>(null);
   const sequence = useRef(0);
@@ -27,7 +27,7 @@ export function usePlayer() {
   const [duration, setDuration] = useState(0);
   const [waiting, setWaiting] = useState(false);
   const timer = useRef<number | undefined>(undefined);
-  const likes = useData<{ items: SavedHook[] }>('collection/hooks');
+  const likes = useData<{ items: SavedHook[] }>(collector ? 'collection/hooks' : null);
   const [saving, setSaving] = useState(false);
   async function like(releaseId: string, liked: boolean) {
     if (saving) return;
@@ -45,7 +45,7 @@ export function usePlayer() {
   const report = useCallback(() => {
     const current = active.current;
     const cumulativeMs = Math.floor((audio.current?.currentTime ?? 0) * 1000);
-    if (!current || cumulativeMs <= last.current) return;
+    if (!collector || !current || cumulativeMs <= last.current) return;
     last.current = cumulativeMs;
     void api<{ acceptedMs: number }>('collection/plays', { sessionId: current.sessionId, eventId: crypto.randomUUID(), cumulativeMs }, { keepalive: true })
       .then(({ acceptedMs }) => {
@@ -55,7 +55,7 @@ export function usePlayer() {
         }
       })
       .catch(() => { if (active.current === current) setError('Progress could not be recorded.'); });
-  }, []);
+  }, [collector]);
   const stop = useCallback(() => {
     cancelAdvance();
     setSelection(null);

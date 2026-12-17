@@ -65,7 +65,7 @@ export function alphaRoute(path: string, access: 'member' | 'public' | 'artist' 
           if (demo === 'pending') headers.set('X-Mint-Demo-Login', 'true');
           const artist = demo === 'artist';
           userId = artist ? 'artist-lagos-alte' : demo === 'personal' && saved ? saved : 'alpha-buyer';
-          if (access === 'artist' && !artist && demo !== 'personal') return failure(403, 'FORBIDDEN', 'Artist account required');
+          // The API checks the current grant, including upgrades made after demo sign-in.
         } else userId = (await auth())?.user?.id;
         if (!userId) return failure(401, 'UNAUTHORIZED', 'Sign in to continue');
         if (!secret) return failure(503, 'NOT_CONFIGURED', 'API authentication unavailable');
@@ -108,6 +108,13 @@ export function alphaRoute(path: string, access: 'member' | 'public' | 'artist' 
       } else if (mutation) options.body = await request.text();
       const upstream = await fetch(base + '/v1/' + target + url.search, options);
       const responseHeaders = new Headers({ 'Cache-Control': 'private, no-store' });
+      if (path === 'gifts' && upstream.ok) {
+        const gift = await upstream.json();
+        const link = new URL(process.env.MINT_ALPHA_GIFT_BASE_URL || origin);
+        if (link.origin !== origin) return failure(503, 'INVALID_ORIGIN', 'Gift links unavailable');
+        link.searchParams.set('gift', gift.code);
+        return Response.json({ ...gift, link: link.toString() }, { status: 201, headers: responseHeaders });
+      }
       if (fixture && demo === 'pending' && path === 'alpha/redeem' && upstream.ok) {
         const { demoAccount } = await upstream.clone().json();
         if (demoAccount !== 'artist' && demoAccount !== 'collector') return failure(403, 'INVALID_ACCOUNT', 'Invalid demo account');
