@@ -17,12 +17,22 @@ const fingerprint = (value: string) => createHmac('sha256', env.INTERNAL_API_SEC
 async function context(db: Tx, userId: string) {
   const invite = await db.alphaCohortInvite.findFirst({ where: { redeemedById: userId, revokedAt: null, expiresAt: { gt: new Date() } } });
   const subscription = await db.supporterSubscription.findUnique({ where: { userId }, select: { status: true, periodEnd: true } });
-  return { artistProUntil: invite?.artistProUntil && invite.artistProUntil > new Date() ? invite.artistProUntil : null,
+  const account = await db.user.findUniqueOrThrow({ where: { id: userId }, select: { walkthroughCompletedAt: true } });
+  return { walkthroughComplete: !!account.walkthroughCompletedAt,
+    artistProUntil: invite?.artistProUntil && invite.artistProUntil > new Date() ? invite.artistProUntil : null,
     supporter: subscription?.status === 'active' && subscription.periodEnd > new Date(), mode: environment, sandbox: env.ALPHA_SANDBOX_MODE, member: !!invite || !env.ALPHA_INVITE_REQUIRED,
     cohort: invite?.cohort ?? null, allowedRoles: invite?.allowedRoles ?? [], activeRole: invite?.activeRole ?? null };
 }
 alphaRouter.get('/alpha/me', ...user, async (req, res) => {
   res.json(await context(await getPrisma(), actor(req)));
+});
+alphaRouter.put('/alpha/walkthrough', ...member, async (req, res) => {
+  z.object({}).strict().parse(req.body);
+  await (await getPrisma()).user.updateMany({
+    where: { id: actor(req), walkthroughCompletedAt: null },
+    data: { walkthroughCompletedAt: new Date() },
+  });
+  res.json({ walkthroughComplete: true });
 });
 alphaRouter.post('/admin/alpha/invites', ...reviewer, async (req, res) => {
   const body = z.object({ email: z.string().email().optional(), cohort: slug,

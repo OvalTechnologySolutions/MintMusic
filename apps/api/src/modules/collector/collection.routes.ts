@@ -3,14 +3,14 @@ import { z } from 'zod';
 import { env } from '../../config/env.js';
 import { demoWav, localAudioDirectory } from '../../lib/storage/demo.js';
 import { storageClient } from '../../lib/storage/s3.js';
-import { sandboxOnly } from '../../services/ledger.js';
+import { sandboxOnly, serializable } from '../../services/ledger.js';
 import { Router } from 'express';
 import type { Prisma } from '@prisma/client';
 import { getPrisma } from '../../lib/prisma.js';
 import { asyncHandler, ensureDatabase } from '../../middleware/async-handler.js';
 import type { AuthedRequest } from '../../middleware/internal-auth.js';
 import { requireInternalUser } from '../../middleware/internal-auth.js';
-import { requireAlphaIfSandbox } from '../../middleware/alpha.js';
+import { actor, id, member, requireAlphaIfSandbox } from '../../middleware/alpha.js';
 import { startPlayback, recordPlay } from './playback.routes.js';
 import { routeParam } from '../../lib/route-param.js';
 import { NotFoundError } from '../../lib/errors.js';
@@ -18,6 +18,24 @@ import { NotFoundError } from '../../lib/errors.js';
 export const collectionRouter = Router();
 
 collectionRouter.use(requireInternalUser, ensureDatabase, requireAlphaIfSandbox);
+
+// A free claim never enters the wallet checkout path, even if the price changes.
+collectionRouter.put('/:id/free', ...member, async (req, res) => {
+  z.object({}).strict().parse(req.body);
+  const releaseId = id.parse(req.params.id);
+  const collectorId = actor(req);
+  await serializable(async tx => {
+    await tx.$queryRaw`SELECT id FROM releases WHERE id = ${releaseId} FOR UPDATE`;
+    const release = await tx.release.findFirst({ where: {
+      id: releaseId, published: true, priceCents: 0, offerType: 'standard', rightsAttestedAt: { not: null },
+      creator: { creatorStatus: 'approved' },
+    }, select: { id: true } });
+    if (!release) throw new NotFoundError('Free release unavailable');
+    await tx.purchase.upsert({ where: { collectorId_releaseId: { collectorId, releaseId } },
+      create: { collectorId, releaseId, amountCents: 0 }, update: {} });
+  });
+  res.json({ releaseId, owned: true });
+});
 
 /** GET /v1/collection — owned digital assets */
 collectionRouter.get(

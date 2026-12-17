@@ -57,7 +57,7 @@ demoRouter.get('/demo/media/:id/:kind', ensureDatabase, async (req, res) => {
     tokenHash: hashToken(token), kind: 'full', expiresAt: { gt: new Date() }, ...(env.ALPHA_INVITE_REQUIRED ? { user: { invite: { revokedAt: null, expiresAt: { gt: new Date() } } } } : {}) } })) throw new ForbiddenError();
   if (asset.storageKey.startsWith('local-audio/')) {
     const key = hook ? asset.hookStorageKey : asset.storageKey;
-    if (!key || !/^local-audio\/[a-f0-9-]+\/(full|hook)\.mp3$/.test(key)) throw new NotFoundError();
+    if (!key || !/^local-audio\/[a-f0-9-]+\/(full|hook(?:-[0-9]+)?)\.mp3$/.test(key)) throw new NotFoundError();
     res.set('Cache-Control', 'private, no-store').type('audio/mpeg').sendFile(key.slice('local-audio/'.length), { root: localAudioDirectory });
     return;
   }

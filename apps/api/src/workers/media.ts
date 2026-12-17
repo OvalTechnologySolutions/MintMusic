@@ -8,6 +8,7 @@ import { promisify } from 'node:util';
 import { GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 import { env } from '../config/env.js';
 import { getPrisma } from '../lib/prisma.js';
+import { localAudioDirectory } from '../lib/storage/demo.js';
 import { storageClient } from '../lib/storage/s3.js';
 import { sandboxOnly } from '../services/ledger.js';
 
@@ -34,7 +35,18 @@ export async function processMedia({ mediaAssetId, hookRevision }: { mediaAssetI
     if (asset.isDemo) {
       sandboxOnly();
       if (!hook || !asset.durationMs) throw new Error('Invalid fixture');
-      await db.mediaAsset.updateMany({ where, data: { hookStatus: 'ready', hookStorageKey: `demo/${asset.id}/${hookRevision}.wav` } });
+      let hookStorageKey = `demo/${asset.id}/${hookRevision}.wav`;
+      if (asset.storageKey.startsWith('local-audio/')) {
+        const key = /^local-audio\/([a-f0-9-]+)\/full\.mp3$/.exec(asset.storageKey)?.[1];
+        if (!key || asset.hookStartMs === null || env.NODE_ENV === 'production') throw new Error('Invalid recording');
+        const file = `hook-${hookRevision}.mp3`;
+        const folder = join(localAudioDirectory, key);
+        await run('ffmpeg', ['-nostdin', '-v', 'error', '-protocol_whitelist', 'file', '-format_whitelist', 'mp3',
+          '-i', join(folder, 'full.mp3'), '-ss', String(asset.hookStartMs / 1000), '-t', '15', '-map', '0:a:0',
+          '-map_metadata', '-1', '-c:a', 'libmp3lame', '-b:a', '192k', join(folder, file)], { timeout: 90000 });
+        hookStorageKey = `local-audio/${key}/${file}`;
+      }
+      await db.mediaAsset.updateMany({ where, data: { hookStatus: 'ready', hookStorageKey } });
       return;
     }
     const client = await storageClient();

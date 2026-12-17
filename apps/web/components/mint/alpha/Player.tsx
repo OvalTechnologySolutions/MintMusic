@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PlaybackTokenResponse, SavedHook } from '@mintmusic/shared';
 import { api, useData } from './client';
 
-export type Selection = { releaseId: string; title: string; trackId?: string | null; artist?: string; coverUrl?: string | null };
+export type Selection = { priceCents?: number; releaseId: string; title: string; trackId?: string | null; artist?: string; coverUrl?: string | null };
 export type QueueTrack = Selection & { kind: 'hook' | 'full' };
 type Session = Selection & PlaybackTokenResponse & { kind: 'hook' | 'full' };
 

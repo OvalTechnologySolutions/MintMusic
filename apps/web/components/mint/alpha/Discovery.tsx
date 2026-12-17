@@ -1,16 +1,16 @@
 'use client';
 
 import { useRef, useState } from 'react';
-import type { DropSummary, HookItem, Page, SceneSummary } from '@mintmusic/shared';
-import { api, type Checkout, price, useData, usePages } from './client';
+import type { HookItem, SceneSummary } from '@mintmusic/shared';
+import { api, type Collect, price, useData, usePages } from './client';
 import { wrap, type Player } from './Player';
 import { ReleaseExtras } from './ReleaseExtras';
 import { RecordCarousel } from './RecordCarousel';
 import { Glyph, PlaybackHub } from './PlaybackHub';
 import { genreName } from './catalog';
 
-export function MintPlayer({ player, checkout, owned, revision, license, visible }: {
-  license: (releaseId: string) => void; player: Player; checkout: Checkout; owned: Set<string>; revision: number; visible: boolean;
+export function MintPlayer({ player, collect, owned, revision, license, visible }: {
+  license: (releaseId: string) => void; player: Player; collect: Collect; owned: Set<string>; revision: number; visible: boolean;
 }) {
   const [scene, setScene] = useState('');
   const [mood, setMood] = useState('');
@@ -25,7 +25,7 @@ export function MintPlayer({ player, checkout, owned, revision, license, visible
   if (mood) params.set('mood', mood);
   if (genre) params.set('genre', genre);
   if (fresh) params.set('freshnessTier', fresh);
-  const hooks = usePages<HookItem>('hooks?' + params, 0);
+  const hooks = usePages<HookItem>('hooks?' + params, revision);
   const items = hooks.data?.items ?? [];
   const { selection, radio, position, queue } = player;
   const external = !!selection && !radio;
@@ -39,7 +39,8 @@ export function MintPlayer({ player, checkout, owned, revision, license, visible
     artist: song.artist, coverUrl: song.coverUrl, kind: 'full' as const,
   })) ?? [];
   const offers = useData<{ tiers: unknown[] }>(visible && matched ? 'sync/offers/' + song.releaseId : null);
-  const drops = useData<Page<DropSummary>>(visible && matched ? 'drops?creatorId=' + encodeURIComponent(song.creatorId) : null, revision);
+  const cents = matched ? song.priceCents : selection?.priceCents;
+  const collected = !!label && owned.has(label.releaseId);
   function showPanel(filters: boolean) {
     setNotice('');
     setSettings(filters);
@@ -94,8 +95,12 @@ export function MintPlayer({ player, checkout, owned, revision, license, visible
       previous={allowSkip || position > 0 ? () => move(-1) : undefined}
       next={allowSkip || queue[position + 1] ? () => move(1) : undefined}
       actions={<>
-        {matched && isHook && <button className="full-action" disabled={!fullAllowed} onClick={() => player.play(song, 'full',
-          items.map(item => ({ ...item, kind: 'hook' })), index, true)}>{fullAllowed ? 'Play full track' : 'Purchase required'}</button>}
+        {matched && isHook && fullAllowed ? <button className="full-action" onClick={() => player.play(song, 'full',
+          items.map(item => ({ ...item, kind: 'hook' })), index, true)}>Play full track</button> :
+          label && (cents === 0 || cents === 25) && <button className="full-action" disabled={collected}
+            onClick={() => collect({ releaseId: label.releaseId, title: matched ? song.releaseTitle ?? song.title : label.title, priceCents: cents })}>
+            {collected ? 'Collected' : cents ? 'Collect · ' + price(cents) : 'Collect'}
+          </button>}
         {visible ? <>
           <button className="hub-filter" aria-label="Filters" title="Filters" onClick={() => showPanel(true)}>
             <Glyph icon="sliders" /><span>Filters</span>{activeFilters || null}</button>
@@ -141,13 +146,6 @@ export function MintPlayer({ player, checkout, owned, revision, license, visible
           </details>}
           <ReleaseExtras key={song.releaseId} media={song} stop={player.stop} />
           {notice && <p role="status">{notice}</p>}
-          {drops.error && <button onClick={drops.retry}>Retry drops</button>}
-          {drops.data?.items.map(drop => <div className="alpha-offer" key={drop.id}>
-            <div><small>Exclusive drop</small><strong>{drop.title.replace(song.artist + ' — ', '')}</strong></div>
-            {owned.has(drop.id) ? <button onClick={() => void player.play({ releaseId: drop.id, title: drop.title, coverUrl: drop.coverUrl, artist: song.artist }, 'full')}>Play owned drop</button> :
-              <button onClick={() => { panel.current?.close(); checkout({ title: drop.title, path: 'drops/' + drop.id + '/purchase', cents: drop.priceCents, body: {},
-                details: 'Unlock this recording in your collection. 85% goes to rights holders.' }); }}>Collect · {price(drop.priceCents)}</button>}
-          </div>)}
       </>}
     </dialog>
   </>;

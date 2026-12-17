@@ -144,7 +144,7 @@ export function Artist({ fixture, revision, pro, plans }: { fixture: boolean; re
   const verification = useData<{ verification: VerificationSummary | null }>('verification/me');
   const [notice, setNotice] = useState('');
   if (earnings.error instanceof ApiFailure && earnings.error.status === 403) return <p>Artist tools require an approved creator account.</p>;
-  return <><h1>Artist studio</h1>{fixture && <p>Sandbox artist · Indigo Garden</p>}
+  return <><h1>Artist Dashboard</h1>{fixture && <p>Sandbox artist · Indigo Garden</p>}
     <div className="alpha-grid"><article><small>Net earnings · 30 days</small><Status resource={earnings} />
       {earnings.data && <><h2>{formatUsdMicros(earnings.data.netMicros)}</h2>{Object.entries(earnings.data.byChannel).map(([key, amount]) =>
         <p key={key}>{key.replaceAll('_', ' ')} · {formatUsdMicros(amount!)}</p>)}</>}</article>

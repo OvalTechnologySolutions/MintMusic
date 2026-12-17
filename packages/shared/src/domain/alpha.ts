@@ -1,6 +1,7 @@
 export type AlphaRole = 'listener' | 'artist' | 'buyer';
 export type AlphaPlan = 'free' | 'supporter' | 'artist_pro';
 export interface AlphaContext {
+  walkthroughComplete: boolean;
   artistProUntil?: string | null;
   supporter?: boolean;
   mode: 'sandbox' | 'live';

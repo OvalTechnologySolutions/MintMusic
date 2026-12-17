@@ -24,6 +24,16 @@ const get = (path: string, userId = buyer) => request(app).get(`/v1/${path}`).se
 const seed = () => execFileSync(process.execPath, ['../../node_modules/tsx/dist/cli.mjs', 'prisma/seed-alpha.ts'], { cwd: api });
 
 describe.runIf(Boolean(database))('isolated alpha database', () => {
+  it('remembers walkthrough dismissal only for the signed-in account', async () => {
+    const finish = () => request(app).put('/v1/alpha/walkthrough').set(headers());
+    expect((await get('alpha/me')).body.walkthroughComplete).toBe(false);
+    await finish().send({ userId: seller }).expect(400);
+    await finish().send({}).expect(200);
+    await finish().send({}).expect(200);
+    expect((await get('alpha/me')).body.walkthroughComplete).toBe(true);
+    expect((await get('alpha/me', seller)).body.walkthroughComplete).toBe(false);
+  });
+
   it('keeps listener profiles private and limits links and favorites', async () => {
     const data = { bio: 'New listener', artists: ['Indigo Garden'], genres: ['alte'], links: ['https://example.org/me'], photo: null };
     const save = (body: object) => request(app).put('/v1/alpha/profile').set(headers()).send(body);
@@ -354,5 +364,55 @@ describe.runIf(Boolean(database))('isolated alpha database', () => {
     expect((await db.supporterSubscription.findUniqueOrThrow({ where: { userId: seller } })).status).toBe('cancelled');
     expect((await db.supporterSubscription.findUniqueOrThrow({ where: { userId } })).status).toBe('past_due');
     expect(await db.monthlyPayoutPool.count({ where: { subscription: { userId } } })).toBe(1);
+  });
+  it('curates an artist page without changing purchased access or exposing private profile data', async () => {
+    const other = 'artist-austin-indie';
+    const profile = { name: 'Indigo Garden', photo: null, bio: 'New music', links: ['https://open.spotify.com/artist/test'] };
+    const edit = (as: string) => request(app).put('/v1/artist-page').set(headers(as));
+    const change = (body: object, as = artist) => request(app).patch('/v1/artist-page').set(headers(as)).send(body);
+    await get('artist-page', buyer).expect(403);
+    await edit(buyer).send(profile).expect(403);
+    await edit(artist).send({ ...profile, links: ['javascript:invalid'] }).expect(400);
+    await edit(artist).send(profile).expect(200);
+    const releaseId = 'lagos-alte-album';
+    const post = await db.post.create({ data: { creatorId: artist, releaseId, body: 'Physical drop · Vinyl', mediaUrl: 'https://example.org/shop' } });
+    const view = () => get('artist-pages/' + artist);
+    expect((await view()).body).toMatchObject(profile);
+    expect((await view()).body.posts).toContainEqual(expect.objectContaining({ id: post.id }));
+    const album = (await get('artist-page', artist)).body.releases.find((row: { id: string }) => row.id === releaseId);
+    const trackId = album.tracks[1].id;
+    await change({ releaseId, trackId: 'unknown' }).expect(404);
+    await change({ releaseId, trackId }, other).expect(404);
+    await change({ releaseId, trackId }).expect(200);
+    await get('media/audio-lagos-alte-1/hook', other).expect(404);
+    const clip = new URL((await get('media/audio-lagos-alte-1/hook', artist).expect(200)).body.url);
+    await request(app).get(clip.pathname + clip.search).expect(200);
+    const songs = async () => (await get('discover?artistId=' + artist, seller)).body.items;
+    expect((await songs()).find((row: { releaseId: string }) => row.releaseId === releaseId).tracks[1].kind).toBe('hook');
+    await change({ postId: post.id, showOnPage: false }, other).expect(404);
+    await change({ postId: post.id, showOnPage: false }).expect(200);
+    expect((await view()).body.posts).not.toContainEqual(expect.objectContaining({ id: post.id }));
+    await change({ releaseId, showOnPage: false }).expect(200);
+    expect(await songs()).not.toContainEqual(expect.objectContaining({ releaseId }));
+    expect((await get('collection')).body.items).toContainEqual(expect.objectContaining({ releaseId }));
+    const directory = (await get('artist-pages?limit=50')).body.items;
+    expect(directory).toContainEqual({ id: artist, name: profile.name, photo: null, count: (await songs()).length });
+    await change({ releaseId, showOnPage: true }).expect(200);
+    expect(await songs()).toContainEqual(expect.objectContaining({ releaseId }));
+  });
+  it('collects a free release once without spending and keeps paid drops out of free claims', async () => {
+    const releaseId = 'lagos-alte-album';
+    const claim = (release: string) => request(app).put('/v1/collection/' + release + '/free').set(headers(seller)).send({});
+    const before = (await get('wallet', seller)).body.spendingMicros;
+    await claim('lagos-alte-drop').expect(404);
+    await purchase('drops/' + releaseId + '/purchase', {}, seller).expect(404);
+    await claim(releaseId).expect(200);
+    await claim(releaseId).expect(200);
+    expect((await get('wallet', seller)).body.spendingMicros).toBe(before);
+    const rows = await db.purchase.findMany({ where: { collectorId: seller, releaseId } });
+    expect(rows).toMatchObject([{ amountCents: 0, walletTransactionId: null }]);
+    const track = await db.track.findFirstOrThrow({ where: { releaseId } });
+    await purchase('playback/sessions', { releaseId, trackId: track.id }, seller).expect(200);
+    expect((await get('collection', seller)).body.items).toContainEqual(expect.objectContaining({ releaseId }));
   });
 });

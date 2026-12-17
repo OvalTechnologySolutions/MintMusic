@@ -33,7 +33,7 @@ export function ArtistAccess({ user, refresh }: { user: User; refresh: () => voi
     {!approved && <><small>Artist membership</small>
       {pending ? <><h2>Application under review</h2><p>Keep collecting while we review your profile. Once approved, you can switch views at the top of the page.</p>
         <button onClick={refresh}>Check status</button></> :
-        <><h2>Release your music</h2><p>Keep your collection and wallet. Add an artist studio to publish songs, share merch and manage bookings.</p>
+        <><h2>Release your music</h2><p>Keep your collection and wallet. Unlock the Artist Dashboard to publish songs, share merch and manage bookings.</p>
           {user.creatorStatus === 'rejected' && <p>Your previous application wasn’t approved. Update your details to reapply.</p>}
           <button className="primary" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Close application' : 'Join as an artist'}</button>
           {open && <form onSubmit={submit}>
@@ -44,7 +44,7 @@ export function ArtistAccess({ user, refresh }: { user: User; refresh: () => voi
             <h2>2 · Your music</h2>
             <label>Music or portfolio link (optional)<input type="url" name="portfolioUrl" pattern="https://.+" placeholder="https://" maxLength={500} /></label>
             <label>What do you want to release?<textarea name="whyJoin" required maxLength={1000} /></label>
-            <p>We’ll review your application before opening the studio. Artist verification is a separate step for paid releases.</p>
+            <p>We’ll review your application before granting access to the Artist Dashboard. Artist verification is a separate step for paid releases.</p>
             <button disabled={busy} className="primary">Submit for review</button>
           </form>}
         </>}
@@ -53,7 +53,7 @@ export function ArtistAccess({ user, refresh }: { user: User; refresh: () => voi
   </article>;
 }
 
-async function waitForMedia(asset: string, field: 'processingStatus' | 'hookStatus') {
+export async function waitForMedia(asset: string, field: 'processingStatus' | 'hookStatus') {
   for (let attempt = 0; attempt < 60; attempt++) {
     const status = await api<MediaStatusResponse>('alpha/media/' + asset + '/status');
     if (status[field] === 'ready') return;

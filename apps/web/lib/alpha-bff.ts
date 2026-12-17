@@ -72,6 +72,13 @@ export function alphaRoute(path: string, access: 'member' | 'public' | 'artist' 
         headers.set('X-Internal-Secret', secret);
         headers.set('X-User-Id', userId);
       }
+      // Each tester gets their own tour even when sharing a seeded demo account.
+      const tourCookie = fixture && (demo === 'collector' || demo === 'artist') ? 'mint-tour-' + demo + '=done' : null;
+      if (tourCookie && path === 'alpha/walkthrough' && request.method === 'PUT') {
+        return Response.json({ walkthroughComplete: true }, { headers: {
+          'Cache-Control': 'no-store', 'Set-Cookie': tourCookie + attributes + '; Max-Age=31536000',
+        } });
+      }
       if (path === 'alpha/demo-account') {
         if (!fixture || !mutation) return failure(404, 'NOT_FOUND', 'Demo unavailable');
         const { account, name } = await request.json();
@@ -118,6 +125,7 @@ export function alphaRoute(path: string, access: 'member' | 'public' | 'artist' 
         if (value) responseHeaders.set(name, value);
       }
       if (fixture && path === 'alpha/me') {
+        if (tourCookie) responseHeaders.set('X-Mint-Tour-Complete', String(cookies.includes(tourCookie)));
         responseHeaders.set('X-Mint-Fixture', 'true');
         responseHeaders.set('X-Mint-Entered', String(['artist','collector','personal'].includes(demo ?? '')));
         responseHeaders.set('X-Mint-Returning', String(!!saved));

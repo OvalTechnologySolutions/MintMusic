@@ -8,7 +8,7 @@ import { createPlaybackToken, newSessionId } from '../../lib/playback-token.js';
 import { getPrisma } from '../../lib/prisma.js';
 import { demoUrl } from '../../lib/storage/demo.js';
 import { presignRead } from '../../lib/storage/s3.js';
-import { actor, member, page, pageQuery, paging, slug, text } from '../../middleware/alpha.js';
+import { actor, id, member, page, pageQuery, paging, slug, text } from '../../middleware/alpha.js';
 import { ensureDatabase } from '../../middleware/async-handler.js';
 
 export const hooksRouter = Router();
@@ -38,7 +38,7 @@ hooksRouter.get('/hooks', ensureDatabase, async (req, res) => {
     const ttl = Math.min(env.PLAYBACK_TOKEN_TTL_SECONDS, 900);
     const hookUrl = asset.isDemo ? demoUrl(asset.id, 'hook', createPlaybackToken('public', row.id, newSessionId(), { kind: 'hook', mediaAssetId: asset.id }).token)
       : await presignRead(asset.hookStorageKey!, ttl);
-    return { releaseId: row.id, trackId: row.hookTrackId, title: row.hookTrack?.title ?? row.title, creatorId: row.creatorId,
+    return { releaseId: row.id, priceCents: row.priceCents, trackId: row.hookTrackId, title: row.hookTrack?.title ?? row.title, creatorId: row.creatorId,
       ...(row.type === 'album' || row.type === 'ep' ? { releaseType: row.type, releaseTitle: row.title, tracks: row.tracks } : {}),
       artist: row.creator.creatorProfile?.displayName ?? row.creator.name, verified: !!row.creator.verifications.length,
       coverUrl: row.coverUrl, sceneSlug: row.sceneSlug, city: row.scene?.city ?? row.creator.creatorProfile?.city ?? null,
@@ -86,12 +86,12 @@ hooksRouter.route('/scenes/:slug/membership').all(...member).post(async (req, re
 
 // Search metadata only. Playback sessions still enforce access and issue fresh URLs.
 hooksRouter.get('/discover', ...member, async (req, res) => {
-  const query = z.object(paging).strict().parse(req.query);
+  const query = z.object({ ...paging, artistId: id.optional() }).strict().parse(req.query);
   const rows = await (await getPrisma()).release.findMany({
     ...pageQuery(query),
-    where: { published: true, creator: { creatorStatus: 'approved' } },
+    where: { published: true, ...(query.artistId ? { creatorId: query.artistId, showOnPage: true } : {}), creator: { creatorStatus: 'approved' } },
     select: {
-      id: true, title: true, genreTags: true, priceCents: true, coverUrl: true, streamPolicy: true, rightsAttestedAt: true,
+      id: true, creatorId: true, title: true, genreTags: true, priceCents: true, coverUrl: true, streamPolicy: true, rightsAttestedAt: true,
       scene: { select: { city: true, countryCode: true, genre: true } },
       creator: { select: { name: true, creatorProfile: { select: { displayName: true, city: true, countryCode: true, genreTags: true } } } },
       purchases: { where: { collectorId: actor(req) }, select: { id: true } },
@@ -105,7 +105,7 @@ hooksRouter.get('/discover', ...member, async (req, res) => {
     const full = !!row.purchases.length || (row.streamPolicy === 'public_full' && !!row.rightsAttestedAt);
     const tracks = row.tracks.length ? row.tracks : [{ id: null, title: row.title, mediaAsset: row.mediaAsset }];
     return {
-      releaseId: row.id, title: row.title, priceCents: row.priceCents, artist: profile?.displayName ?? row.creator.name, coverUrl: row.coverUrl,
+      creatorId: row.creatorId, releaseId: row.id, title: row.title, priceCents: row.priceCents, artist: profile?.displayName ?? row.creator.name, coverUrl: row.coverUrl,
       city: row.scene?.city ?? profile?.city, country: row.scene?.countryCode ?? profile?.countryCode,
       genres: row.genreTags.length ? row.genreTags : row.scene ? [row.scene.genre] : profile?.genreTags ?? [],
       tracks: tracks.map(track => ({ trackId: track.id, title: track.title,

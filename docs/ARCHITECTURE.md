@@ -48,7 +48,7 @@ Defined in `packages/shared/src/social/`:
 - Stored on `User.socialLinks` (JSON file today)
 - `connectionType`: `manual` (URL) or `oauth` (when platform APIs ship)
 - Validated hostnames per platform; optional `isPrimary`
-- UI: **Settings → Social & Streaming** and **Creator Studio → Artist Hub**
+- UI: **Settings → Social & Streaming** and **Artist Dashboard → Artist Hub**
 - Public read: `GET /v1/users/:id/public`
 
 ## Web ↔ API

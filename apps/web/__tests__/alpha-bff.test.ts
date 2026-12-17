@@ -22,15 +22,15 @@ afterEach(() => {
 });
 
 describe('alpha web routes', () => {
-  it('keeps demo requests on one account and denies collector studio access', async () => {
+  it('keeps demo requests on one account and denies collector dashboard access', async () => {
     vi.stubEnv('MINT_ALPHA_UI', 'true');
     vi.stubEnv('MINT_LOCAL_FIXTURES', 'true');
     vi.stubEnv('NODE_ENV', 'development');
     vi.stubEnv('INTERNAL_API_SECRET', 'test-only');
     const upstream = vi.fn(async () => Response.json({ mode: 'sandbox', demoAccount: 'artist' }));
     vi.stubGlobal('fetch', upstream);
-    const studio = alphaRoute('posts', 'artist');
-    expect((await studio(command(), context)).status).toBe(403);
+    const dashboard = alphaRoute('posts', 'artist');
+    expect((await dashboard(command(), context)).status).toBe(403);
     expect(upstream).toHaveBeenCalledTimes(1);
     const login = new Request(origin + '/api/alpha/demo-account', {
       method: 'POST', headers: { origin, host: '127.0.0.1:3000' }, body: JSON.stringify({ account: 'artist' }),
@@ -42,7 +42,15 @@ describe('alpha web routes', () => {
     const response = await alphaRoute('alpha/redeem')(pending, context);
     const cookie = response.headers.get('set-cookie')!.split(';')[0];
     expect(cookie).toMatch(/^mint-demo=artist[.]/);
-    for (const handler of [studio, alphaRoute('wallet/top-ups')]) {
+    const tourRequest = (cookies: string, method = 'GET') => new Request(origin + '/api/alpha/me', {
+      method, headers: { origin, host: '127.0.0.1:3000', cookie: cookies },
+    });
+    const finish = await alphaRoute('alpha/walkthrough')(tourRequest(cookie, 'PUT'), context);
+    const dismissed = finish.headers.get('set-cookie')!.split(';')[0];
+    const me = alphaRoute('alpha/me');
+    expect((await me(tourRequest(cookie), context)).headers.get('X-Mint-Tour-Complete')).toBe('false');
+    expect((await me(tourRequest(cookie + '; ' + dismissed), context)).headers.get('X-Mint-Tour-Complete')).toBe('true');
+    for (const handler of [dashboard, alphaRoute('wallet/top-ups')]) {
       const request = command();
       request.headers.set('cookie', cookie);
       expect((await handler(request, context)).status).toBe(200);

@@ -14,6 +14,7 @@ export interface HookQuery {
   limit?: number;
 }
 export interface HookItem extends ReleaseMedia {
+  priceCents: number;
   releaseType?: 'ep' | 'album';
   releaseTitle?: string;
   tracks?: { id: string; title: string; trackNumber: number }[];

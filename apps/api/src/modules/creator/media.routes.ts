@@ -1,4 +1,6 @@
 import { Router } from 'express';
+import { demoUrl } from '../../lib/storage/demo.js';
+import { createPlaybackToken, newSessionId } from '../../lib/playback-token.js';
 import { uploadLocalAudio } from './local-audio.js';
 import { validMediaLink, type ProviderKey } from '@mintmusic/shared';
 import type {
@@ -6,6 +8,7 @@ import type {
 } from '@mintmusic/shared';
 import { getPrisma } from '../../lib/prisma.js';
 import {
+  presignRead,
   createPresignedUpload,
   mimeToFormat,
 } from '../../lib/storage/s3.js';
@@ -97,6 +100,18 @@ mediaRouter.get('/:id/status', async (req, res) => {
   res.json(media);
 });
 
+mediaRouter.get('/:id/hook', async (req, res) => {
+  const asset = await (await getPrisma()).mediaAsset.findFirst({
+    where: { id: id.parse(req.params.id), creatorId: actor(req), processingStatus: 'ready', privateProof: false, hookStatus: 'ready' },
+    select: { id: true, hookStorageKey: true, isDemo: true },
+  });
+  if (!asset?.hookStorageKey) throw new NotFoundError();
+  const url = asset.isDemo
+    ? demoUrl(asset.id, 'hook', createPlaybackToken(actor(req), 'artist-preview', newSessionId(), { kind: 'hook', mediaAssetId: asset.id }).token)
+    : await presignRead(asset.hookStorageKey, Math.min(env.PLAYBACK_TOKEN_TTL_SECONDS, 900));
+  res.set('Cache-Control', 'private, no-store').json({ url });
+});
+
 mediaRouter.put('/:id/hook', async (req, res) => {
   const offset = z.number().int().nonnegative();
   const input = z.union([z.object({ hookStartMs: offset, hookEndMs: offset }).strict(),
@@ -105,7 +120,7 @@ mediaRouter.put('/:id/hook', async (req, res) => {
   const asset = await db.mediaAsset.findFirst({ where: { id: id.parse(req.params.id), creatorId: actor(req), privateProof: false, processingStatus: 'ready' } });
   if (!asset) throw new NotFoundError();
   if (!asset.durationMs || input.hookEndMs > asset.durationMs || input.hookEndMs - input.hookStartMs !== 15000) throw new AppError('Expected 15 seconds within track', 400, 'INVALID_HOOK_RANGE');
-  if (asset.storageKey.startsWith('local-audio/')) throw new AppError('Select the hook when uploading the recording.', 409);
+  if (asset.storageKey.startsWith('local-audio/') && env.NODE_ENV === 'production') throw new NotFoundError();
   if (asset.isDemo) sandboxOnly();
   else if (!env.REDIS_URL || !isStorageConfigured()) throw new ServiceUnavailableError('Media worker unavailable');
   const row = await db.mediaAsset.update({ where: { id: asset.id }, data: { ...input, hookStatus: 'pending', hookError: null, hookStorageKey: null, hookRevision: { increment: 1 } } });

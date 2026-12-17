@@ -29,7 +29,7 @@ describe.runIf(Boolean(database))('upgrade and funding isolation', () => {
     db = new PrismaClient({ datasourceUrl: target.toString() });
     await db.$executeRawUnsafe(`CREATE SCHEMA "${schema}"`);
     prisma('db', 'execute', '--schema', 'prisma/schema.prisma', '--file', 'prisma/migrations/00000000000000_baseline/migration.sql');
-    await db.user.create({ data: { id: 'legacy', email: 'legacy@example.invalid', name: 'Legacy', role: 'creator', creatorStatus: 'approved', provider: 'fixture', providerAccountId: 'legacy' } });
+    await db.user.create({ select: { id: true }, data: { id: 'legacy', email: 'legacy@example.invalid', name: 'Legacy', role: 'creator', creatorStatus: 'approved', provider: 'fixture', providerAccountId: 'legacy' } });
     await db.$executeRaw`INSERT INTO releases(id,creator_id,type,title,price_cents,published,updated_at) VALUES ('old','legacy','single','Legacy song',999,true,now())`;
     await db.$executeRaw`INSERT INTO purchases(id,collector_id,release_id,amount_cents) VALUES ('purchase','legacy','old',999)`;
     prisma('migrate', 'resolve', '--applied', '00000000000000_baseline');

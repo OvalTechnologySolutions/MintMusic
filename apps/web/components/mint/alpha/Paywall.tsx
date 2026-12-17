@@ -9,7 +9,7 @@ import { api, ApiFailure } from './client';
 const plans = [
   { id: 'free', name: 'Free', price: '$0.00', detail: 'Discover music, like hooks and build your collection.' },
   { id: 'supporter', name: 'Supporter Pass', price: '$5.99', detail: '70% of your pass supports the artists you listen to.' },
-  { id: 'artist_pro', name: 'Artist Pro', price: '$12.00', detail: 'See listener demand by city and track hook conversions.' },
+  { id: 'artist_pro', name: 'Artist Pro', price: '$11.99', detail: 'See listener demand by city and track hook conversions.' },
 ] as const;
 
 export function Paywall({ context, refresh, cancel }: {
@@ -59,7 +59,7 @@ export function Paywall({ context, refresh, cancel }: {
       </label>}
       {error && <p role="alert">{error}</p>}
       <button className="primary" disabled={busy}>{busy ? 'Checking access…' : selected === 'free' ? 'Continue' : 'Continue with ' + plans.find(p => p.id === selected)?.name}</button>
-      <p className="plan-note">{selected === 'free' ? 'Artist access includes a free studio and press kit.' :
+      <p className="plan-note">{selected === 'free' ? 'The free plan includes the Artist Dashboard and press kit for artists.' :
         'Alpha trials last up to one month and won’t renew automatically.'}</p>
       <button className="plan-exit" disabled={busy} type="button" onClick={leave}>{cancel ? 'Back' : 'Sign out'}</button>
     </form>

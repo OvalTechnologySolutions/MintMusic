@@ -8,7 +8,7 @@ Try Discover → Lagos Alté → Play 15s hook → Play full track. Select a stu
 
 Every account opens in collector view. Use Account → Join as an artist to apply. Approval is separate from human verification. In local fixture mode, use Account → Sign in as demo artist to test a separate approved account, then Switch to artist view. Switch back to collector view to collect as that same artist, or use Account → Sign in as demo collector to return to the original wallet.
 
-The studio publishes demo songs using existing generated audio. Non-fixture uploads need storage and a running media worker. Physical drops are announcements with external shop links, not wallet purchases. Follow the artist in Discover to see recent drops in Market.
+The Artist Dashboard publishes demo songs using existing generated audio. Non-fixture uploads need storage and a running media worker. Physical drops are announcements with external shop links, not wallet purchases. Follow the artist in Discover to see recent drops in Market.
 
 This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
 

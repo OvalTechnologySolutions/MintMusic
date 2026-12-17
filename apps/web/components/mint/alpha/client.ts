@@ -14,6 +14,8 @@ export async function api<Result>(path: string, body?: object, options: RequestI
   const data = await response.json();
   if (!response.ok) throw new ApiFailure(data.message ?? data.error ?? 'Request failed', response.status, data.code);
   if (path === 'alpha/me') {
+    const demoTour = response.headers.get('X-Mint-Tour-Complete');
+    if (demoTour !== null) data.walkthroughComplete = demoTour === 'true';
     data.fixture = response.headers.get('X-Mint-Fixture') === 'true';
     data.entered = response.headers.get('X-Mint-Entered') === 'true';
     data.returning = response.headers.get('X-Mint-Returning') === 'true';
@@ -62,3 +64,5 @@ export function useData<Result>(path: string | null, revision: string | number =
 export type Order = { title: string; path: string; cents: number; body: object; details: string; method?: 'DELETE' | 'POST' };
 export type Checkout = (order: Order) => void;
 export const price = (cents: number) => '$' + (cents / 100).toFixed(2);
+
+export type Collect = (release: { releaseId: string; title: string; priceCents: number }) => void;

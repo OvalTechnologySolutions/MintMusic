@@ -76,7 +76,7 @@ walletRouter.post('/drops', ...creator, async (req, res) => {
 
 walletRouter.post(['/drops/:id/purchase', '/drops/:id/buy'], ...member, mutation('drop_purchase', empty, async (tx, key, collectorId, _body, releaseId) => {
   const release = await offering(tx, releaseId, collectorId);
-  if (release.offerType !== 'micro_drop') throw new NotFoundError();
+  if (release.priceCents !== 25) throw new NotFoundError('This release is not available for $0.25.');
   if (await tx.purchase.findUnique({ where: { collectorId_releaseId: { collectorId, releaseId } } })) throw new AppError('Already purchased', 409, 'ALREADY_OWNED');
   const transaction = await post(tx, collectorId, 'drop_purchase', key, [
     { kind: 'spending', ownerId: collectorId, amount: -250000n }, ...royalties(212500n, release.splits), { kind: 'platform', amount: 37500n },

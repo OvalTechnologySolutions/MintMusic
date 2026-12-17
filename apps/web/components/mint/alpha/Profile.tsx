@@ -8,7 +8,7 @@ import { genreName, type CatalogRelease } from './catalog';
 type Profile = { bio: string; photo: string | null; links: string[]; genres: string[]; artists: string[] };
 const empty: Profile = { bio: '', photo: null, genres: [], artists: [], links: [] };
 
-async function thumbnail(file: File) {
+export async function thumbnail(file: File) {
   if (!['image/jpeg','image/png','image/webp'].includes(file.type) || file.size > 10485760) {
     throw new Error('Choose a JPEG, PNG or WebP up to 10 MB.');
   }

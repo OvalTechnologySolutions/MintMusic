@@ -1,0 +1,8 @@
+CREATE TABLE "artist_pages" (
+  "creator_id" TEXT PRIMARY KEY REFERENCES "users"("id") ON DELETE CASCADE ON UPDATE CASCADE,
+  "bio" TEXT NOT NULL DEFAULT '',
+  "photo" TEXT,
+  "links" TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[]
+);
+ALTER TABLE "releases" ADD COLUMN "show_on_page" BOOLEAN NOT NULL DEFAULT true;
+ALTER TABLE "posts" ADD COLUMN "show_on_page" BOOLEAN NOT NULL DEFAULT true;

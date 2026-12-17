@@ -87,7 +87,18 @@ enum BroadcastLicenseType {
   blanket
 }
 
+model ArtistPage {
+  creatorId String   @id @map("creator_id")
+  creator   User     @relation(fields: [creatorId], references: [id], onDelete: Cascade)
+  bio       String   @default("")
+  photo     String?
+  links     String[] @default([])
+
+  @@map("artist_pages")
+}
+
 model User {
+  artistPage ArtistPage?
   listenerProfile ListenerProfile?
   savedHooks SavedHook[]
   memberships       SceneMembership[]      @relation("SceneMembership_user")
@@ -118,6 +129,7 @@ model User {
   name                        String
   image                       String?
   role                        UserRole      @default(collector)
+  walkthroughCompletedAt      DateTime?     @map("walkthrough_completed_at")
   creatorStatus               CreatorStatus @default(none) @map("creator_status")
   walletAddress               String?       @map("wallet_address")
   stripeConnectAccountId      String?       @map("stripe_connect_account_id")
@@ -236,6 +248,7 @@ model MediaAsset {
 }
 
 model Release {
+  showOnPage Boolean @default(true) @map("show_on_page")
   savedHooks SavedHook[]
   tempoBpm         Int?               @map("tempo_bpm")
   moodTags         String[]           @default([]) @map("mood_tags")
@@ -310,6 +323,7 @@ model Track {
 }
 
 model Post {
+  showOnPage Boolean @default(true) @map("show_on_page")
   id        String   @id @default(cuid())
   creatorId String   @map("creator_id")
   type      PostType @default(announcement)
