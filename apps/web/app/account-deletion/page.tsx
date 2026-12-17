@@ -13,8 +13,9 @@ export default function AccountDeletionPage() {
       <section>
         <h2>Start in the app</h2>
         <p>
-          Open the profile menu (top-right), go to <Link href="/">Profile &amp; Settings → Account</Link>,
-          and choose “Delete account.” This works from the website and the iOS or Android app.
+          Open <Link href="/">MintMusic</Link>, select Account, and choose “Delete account” below Sign out.
+          Read the explanation, check the acknowledgment, and type “delete account” to submit your request.
+          You can cancel a pending request from the same section.
         </p>
         <div className="mt-5 flex flex-col gap-3 sm:flex-row">
           <Link href="/" className="mm-button">Open MintMusic</Link>

@@ -24,6 +24,22 @@ const get = (path: string, userId = buyer) => request(app).get(`/v1/${path}`).se
 const seed = () => execFileSync(process.execPath, ['../../node_modules/tsx/dist/cli.mjs', 'prisma/seed-alpha.ts'], { cwd: api });
 
 describe.runIf(Boolean(database))('isolated alpha database', () => {
+  it('requires explicit account deletion confirmation and isolates pending requests', async () => {
+    const path = 'users/me/deletion-request';
+    const body = { understood: true, confirmation: 'delete account' };
+    await request(app).post('/v1/' + path).send(body).expect(401);
+    await purchase(path, body).expect(403);
+    await purchase(path, { ...body, understood: false }, seller).expect(400);
+    await purchase(path, { ...body, confirmation: 'Delete account' }, seller).expect(400);
+    await purchase(path, { ...body, userId: buyer }, seller).expect(400);
+    expect((await get(path, seller)).body.request).toBeNull();
+    await purchase(path, body, seller).expect(202);
+    expect((await get(path, seller)).body.request.status).toBe('pending');
+    expect((await get(path, buyer)).body.request).toBeNull();
+    await request(app).delete('/v1/' + path).set(headers(seller)).expect(200);
+    expect((await get(path, seller)).body.request).toBeNull();
+  });
+
   it('remembers walkthrough dismissal only for the signed-in account', async () => {
     const finish = () => request(app).put('/v1/alpha/walkthrough').set(headers());
     expect((await get('alpha/me')).body.walkthroughComplete).toBe(false);

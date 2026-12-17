@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { Router } from 'express';
 import type { UpdateUserRequest } from '@mintmusic/shared';
 import type { AuthedRequest } from '../middleware/internal-auth.js';
@@ -51,6 +52,15 @@ usersRouter.get('/me/deletion-request', async (req: AuthedRequest, res) => {
 });
 
 usersRouter.post('/me/deletion-request', async (req: AuthedRequest, res) => {
+  const confirmation = z.object({ understood: z.literal(true), confirmation: z.literal('delete account') }).strict();
+  if (!confirmation.safeParse(req.body).success) {
+    res.status(400).json({ error: 'Acknowledge permanent deletion and type “delete account” to continue.' });
+    return;
+  }
+  if (req.userId === 'alpha-buyer' || req.userId === 'artist-lagos-alte') {
+    res.status(403).json({ error: 'Shared demo accounts cannot be deleted.' });
+    return;
+  }
   const request = await requestAccountDeletion(req.userId!);
   res.status(202).json({ request });
 });

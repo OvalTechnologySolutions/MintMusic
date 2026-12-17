@@ -131,17 +131,29 @@
 .alpha :is(button,select) { font-size: 14px; cursor: pointer; font-weight: 600; white-space: nowrap; }
 .alpha button:hover:not(:disabled), .alpha select:hover { border-color: #7fc7a5; }
 .alpha button:disabled { opacity: .5; cursor: not-allowed; }
-.alpha button.account-sign-out {
+.alpha button.account-sign-out, .alpha .account-deletion > button {
   display: block;
   width: min(100%, 20rem);
   min-height: 48px;
-  margin: 2rem auto 1rem;
+  margin: 0 auto;
+}
+.alpha button.account-sign-out {
+  margin: 2rem auto .75rem;
+  background: #7fc7a5;
+  border-color: #7fc7a5;
+  color: #102520;
+}
+.alpha button.account-sign-out:hover:not(:disabled) { background: #9adbbd; }
+.alpha .account-deletion { text-align: center; }
+.alpha .account-deletion dialog { text-align: left; max-height: 90dvh; overflow: auto; }
+.alpha .account-deletion .alpha-row { flex-wrap: wrap; }
+.alpha button.delete-account {
   background: #c42b38;
   border-color: #c42b38;
   color: white;
   font-weight: 600;
 }
-.alpha button.account-sign-out:hover:not(:disabled) { background: #a6202c; border-color: #a6202c; }
+.alpha button.delete-account:hover:not(:disabled) { background: #a6202c; border-color: #a6202c; }
 .alpha button.primary { color: #102520; background: #7fc7a5; }
 .alpha :focus-visible { outline: 3px solid #9adbbd; outline-offset: 2px; }
 .alpha label { display: block; margin: 12px 0; }

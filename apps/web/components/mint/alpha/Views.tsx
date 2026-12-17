@@ -1,6 +1,7 @@
 'use client';
 
 import { useRef, useState } from 'react';
+import { DeleteAccount } from './DeleteAccount';
 import { signOut } from 'next-auth/react';
 import { formatUsdMicros, TERMS_VERSION, type AlphaContext, type BookingInquiryDto, type CollectionItem, type DemandMetrics,
   type EditionDetailResponse, type EpkInput, type LicenseSummary, type ListingDto, type Page, type SeriesSummary,
@@ -133,6 +134,7 @@ export function Account({ children, context, reload, checkout, revision, wallet,
       try { await api('alpha/demo-account', { account: 'logout' }); reload(); }
       catch (error) { setNotice((error as Error).message); }
     }}>Sign out</button>
+    <DeleteAccount />
   </>;
 }
 
