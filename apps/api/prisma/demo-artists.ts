@@ -1,0 +1,17 @@
+export const demoArtists = [
+  { slug: 'lagos-alte', city: 'Lagos', country: 'NG', genre: 'alte', name: 'Indigo Garden',
+    bio: 'I write Alté songs on the ferry between Ikorodu and the island. My sister sings the high parts. The drums are a mix of live talking drum and the little sampler we share.',
+    titles: ['Dawn', 'After Hours', 'Low Tide', 'Studio Cut'] },
+  { slug: 'london-grime', city: 'London', country: 'GB', genre: 'grime', name: 'Eastbound Static',
+    bio: 'East London MC and producer. I build 140 BPM instrumentals out of pirate radio hiss and the clatter of the last train home. Every Friday I record a new verse in one take.',
+    titles: ['Night Bus', 'Signal Box', 'Bow Road', 'One Take'] },
+  { slug: 'austin-indie', city: 'Austin', country: 'US', genre: 'indie', name: 'River Echo',
+    bio: 'Two guitars, a drum machine and a borrowed garage in South Austin. We make fuzzy indie pop for the long drive back from a show. June plays lead and Sol handles the tape loops.',
+    titles: ['Barton Springs', 'Heat Map', 'Borrowed Amp', 'Bluebonnet'] },
+  { slug: 'tokyo-jazz', city: 'Tokyo', country: 'JP', genre: 'jazz', name: 'Night Lanterns',
+    bio: 'I play Rhodes piano in a tiny basement bar in Kōenji. These jazz sketches start as voice notes after closing time, then my trio takes them somewhere new onstage.',
+    titles: ['Lantern Waltz', 'Last Table', 'Rain on Glass', 'Platform Nine'] },
+  { slug: 'nashville-country', city: 'Nashville', country: 'US', genre: 'country', name: 'Hollow Creek',
+    bio: 'Country songwriter and pedal steel player in East Nashville. My grandfather kept a notebook of stories from his years on the railroad. I turn a page whenever I need a first line.',
+    titles: ['Mile Marker', 'Porch Light', 'County Line', 'Tin Roof'] },
+];

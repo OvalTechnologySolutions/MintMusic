@@ -38,15 +38,15 @@ function Edition({ item, checkout }: { item: OwnedEdition; checkout: Checkout })
   </article>;
 }
 
-export function Library({ owned, player, checkout, revision, items, liked, setLiked }: Commerce & {
-  owned: ReturnType<typeof usePages<OwnedEdition>>; liked: boolean; setLiked: (value: boolean) => void; player: Player; items?: CollectionItem[] }) {
+export function Library({ refresh, owned, player, checkout, revision, items, liked, setLiked }: Commerce & {
+  refresh: () => void; owned: ReturnType<typeof usePages<OwnedEdition>>; liked: boolean; setLiked: (value: boolean) => void; player: Player; items?: CollectionItem[] }) {
   const likes = player.likes;
   const dialog = useRef<HTMLDialogElement>(null);
   const [selected, setSelected] = useState<OwnedEdition>();
   const licenses = usePages<LicenseSummary>('sync/licenses', revision);
   return <>
     <Status resource={owned} /><Status resource={likes} />
-    <Collection liked={liked} setLiked={setLiked} items={[...(likes.data?.items ?? []), ...(items ?? []), ...(owned.data?.items ?? [])]} player={player}
+    <Collection checkout={checkout} refresh={() => { refresh(); likes.retry(); }} liked={liked} setLiked={setLiked} items={[...(likes.data?.items ?? []), ...(items ?? []), ...(owned.data?.items ?? [])]} player={player}
       inspect={edition => { setSelected(edition); dialog.current?.showModal(); }}
       remove={song => player.like(song, false)} />
     <dialog ref={dialog} aria-label="Edition details" onClose={() => setSelected(undefined)}>

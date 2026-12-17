@@ -14,7 +14,7 @@ export const metadata: Metadata = {
     template: '%s | mintmusic',
   },
   description:
-    'Explore local scenes, hear 20-second previews and collect exclusive recordings.',
+    'Discover music by city, hear 20-second previews and collect exclusive recordings.',
   metadataBase: new URL(process.env.NEXT_PUBLIC_APP_URL ?? 'https://mintmusic.ai'),
   manifest: '/manifest.webmanifest',
   icons: {

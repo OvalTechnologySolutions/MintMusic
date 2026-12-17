@@ -4,34 +4,7 @@ import { env } from '../src/config/env.js';
 import { assertLedgerMode, disconnectPrisma, getPrisma } from '../src/lib/prisma.js';
 import { command, fund, hash, post, sandboxOnly } from '../src/services/ledger.js';
 
-const scenes = [
-  ['lagos-alte', 'Lagos Alté', 'Lagos', 'NG', 'alte', 'Indigo Garden'],
-  ['mexico-city-indie', 'Mexico City Indie', 'Mexico City', 'MX', 'indie', 'Casa Violeta'],
-  ['austin-indie', 'Austin Indie', 'Austin', 'US', 'indie', 'River Echo'],
-  ['london-garage', 'London Garage', 'London', 'GB', 'garage', 'Copper Rail'],
-  ['atlanta-hip-hop', 'Atlanta Hip-Hop', 'Atlanta', 'US', 'hip-hop', 'Peachtree Echo'],
-  ['new-york-hip-hop', 'New York Hip-Hop', 'New York', 'US', 'hip-hop', 'Borough Lines'],
-  ['detroit-techno', 'Detroit Techno', 'Detroit', 'US', 'techno', 'Relay Pattern'],
-  ['berlin-techno', 'Berlin Techno', 'Berlin', 'DE', 'techno', 'Transit Signal'],
-  ['chicago-house', 'Chicago House', 'Chicago', 'US', 'house', 'Lake Street Club'],
-  ['johannesburg-house', 'Johannesburg House', 'Johannesburg', 'ZA', 'house', 'Velvet Circuit'],
-  ['kingston-reggae', 'Kingston Reggae', 'Kingston', 'JM', 'reggae', 'Harbour Sun'],
-  ['san-juan-reggaeton', 'San Juan Reggaetón', 'San Juan', 'PR', 'reggaeton', 'Isla Noche'],
-  ['medellin-reggaeton', 'Medellín Reggaetón', 'Medellín', 'CO', 'reggaeton', 'Luz del Valle'],
-  ['nashville-country', 'Nashville Country', 'Nashville', 'US', 'country', 'Hollow Creek'],
-  ['new-orleans-jazz', 'New Orleans Jazz', 'New Orleans', 'US', 'jazz', 'Canal Trio'],
-  ['tokyo-jazz', 'Tokyo Jazz', 'Tokyo', 'JP', 'jazz', 'Night Lanterns'],
-  ['seoul-k-pop', 'Seoul K-Pop', 'Seoul', 'KR', 'k-pop', 'Prism Arcade'],
-  ['lagos-afrobeats', 'Lagos Afrobeats', 'Lagos', 'NG', 'afrobeats', 'Palm Avenue'],
-  ['accra-afrobeats', 'Accra Afrobeats', 'Accra', 'GH', 'afrobeats', 'Gold Coast Echo'],
-  ['philadelphia-rnb', 'Philadelphia R&B', 'Philadelphia', 'US', 'rnb', 'Satin Hours'],
-  ['toronto-rnb', 'Toronto R&B', 'Toronto', 'CA', 'rnb', 'North Window'],
-  ['manchester-rock', 'Manchester Rock', 'Manchester', 'GB', 'rock', 'The Overpasses'],
-  ['seattle-rock', 'Seattle Rock', 'Seattle', 'US', 'rock', 'Rain Atlas'],
-  ['memphis-blues', 'Memphis Blues', 'Memphis', 'US', 'blues', 'Delta Line'],
-  ['pretoria-amapiano', 'Pretoria Amapiano', 'Pretoria', 'ZA', 'amapiano', 'After Rain'],
-  ['london-grime', 'London Grime', 'London', 'GB', 'grime', 'Eastbound Static'],
-];
+import { demoArtists } from './demo-artists.js';
 
 async function seed() {
   sandboxOnly();
@@ -41,7 +14,7 @@ async function seed() {
   if (await db.walletAccount.count({ where: { environment: 'live' } })) throw new Error('Live ledger detected');
   const expiresAt = new Date(Date.now() + 90 * 86400000);
   const reviewer = 'alpha-reviewer';
-  const users = [reviewer, 'alpha-buyer', 'alpha-seller', 'alpha-pending', ...scenes.map(([slug]) => `artist-${slug}`),
+  const users = [reviewer, 'alpha-buyer', 'alpha-seller', 'alpha-pending', ...demoArtists.map(({slug}) => `artist-${slug}`),
     ...Array.from({ length: 7 }, (_, index) => `demo-fan-${index}`)];
   for (const userId of users) {
     const artist = userId.startsWith('artist-') || userId === 'alpha-pending';
@@ -57,13 +30,15 @@ async function seed() {
   }
   await db.humanVerification.upsert({ where: { id: 'demo-pending' }, update: {}, create: { id: 'demo-pending', creatorId: 'alpha-pending',
     attestedAt: new Date(), attestationVersion: TERMS_VERSION, proofProfileUrl: 'https://example.invalid/demo-pending' } });
-  for (const [slug, name, city, countryCode, genre, displayName] of scenes) {
+  for (const { slug, city, country: countryCode, genre, name: displayName, titles, bio } of demoArtists) {
+    const name = city + ' ' + genre;
     const creatorId = `artist-${slug}`;
+    await db.artistPage.upsert({ where: { creatorId }, update: {}, create: { creatorId, bio, photo: '/artists/' + slug + '.svg' } });
     await db.scene.upsert({ where: { slug }, update: {}, create: { slug, name, city, countryCode, genre } });
     await db.creatorProfile.upsert({ where: { userId: creatorId }, update: {}, create: { userId: creatorId, city, countryCode, displayName, sceneSlug: slug, genreTags: [genre] } });
     await db.humanVerification.upsert({ where: { id: `verified-${slug}` }, update: {}, create: { id: `verified-${slug}`, creatorId,
       attestationVersion: TERMS_VERSION, attestedAt: new Date(), status: 'approved', reviewerId: reviewer, reviewedAt: new Date() } });
-    await db.dynamicEpk.upsert({ where: { creatorId }, update: {}, create: { creatorId, slug, published: true, bio: `${displayName} • ${name} sandbox artist` } });
+    await db.dynamicEpk.upsert({ where: { creatorId }, update: {}, create: { creatorId, slug, published: true, bio } });
     for (let index = 0; index < 4; index++) {
       const drop = index === 3;
       const releaseId = `${slug}-${drop ? 'drop' : index}`;
@@ -74,8 +49,8 @@ async function seed() {
         isDemo: true, byteSize: BigInt(44 + durationMs * 32), durationMs, storageKey: `demo/${mediaAssetId}.wav`,
       } });
       await db.release.upsert({ where: { id: releaseId }, update: {}, create: {
-        id: releaseId, creatorId, mediaAssetId, title: `${displayName} — ${['Dawn','After Hours','Low Tide','Studio cut'][index]}`,
-        sceneSlug: slug, type: 'single', published: true, publishedAt: new Date(), offerType: drop ? 'micro_drop' : 'standard',
+        id: releaseId, creatorId, mediaAssetId, title: `${displayName} — ${titles[index]}`,
+        city, sceneSlug: slug, type: 'single', published: true, publishedAt: new Date(), offerType: drop ? 'micro_drop' : 'standard',
         priceCents: 25, streamPolicy: drop ? 'owned' : 'public_full', genreTags: [genre], tempoBpm: 90 + index * 15,
         freshnessTier: index === 1 ? 'rising' : 'new_release', moodTags: [index % 2 ? 'energetic' : 'chill'], syncEnabled: !drop,
         syncTiers: drop ? [] : ['creator','commercial'], rightsAttestedAt: new Date(), rightsVersion: TERMS_VERSION,
@@ -96,11 +71,11 @@ async function seed() {
   const album = await db.release.upsert({
     where: { id: 'lagos-alte-album' }, update: {},
     create: {
-      id: 'lagos-alte-album', creatorId: 'artist-lagos-alte', title: 'Coastal Hours', type: 'album',
+      id: 'lagos-alte-album', creatorId: 'artist-lagos-alte', title: 'Coastal Hours', city: 'Lagos', genreTags: ['alte'], type: 'album',
       priceCents: 25, published: true, publishedAt: new Date(), rightsAttestedAt: new Date(), rightsVersion: TERMS_VERSION,
       splits: { create: { beneficiaryId: 'artist-lagos-alte', shareBps: 10000 } },
       tracks: { create: ['Dawn', 'After Hours', 'Low Tide'].map((title, index) => ({
-        title, trackNumber: index + 1, mediaAssetId: 'audio-lagos-alte-' + index, durationMs: 60000,
+        title, city: 'Lagos', genreTags: ['alte'], trackNumber: index + 1, mediaAssetId: 'audio-lagos-alte-' + index, durationMs: 60000,
       })) },
     },
   });
@@ -137,7 +112,7 @@ async function seed() {
     const tokenHash = hash(process.env.ALPHA_SEED_INVITE_CODE);
     await db.alphaCohortInvite.upsert({ where: { tokenHash }, update: {}, create: { tokenHash, issuedById: reviewer, expiresAt, cohort: 'alpha', allowedRoles: ['listener','buyer'] } });
   }
-  console.info(`Alpha fixtures ready with ${scenes.length} scenes.`);
+  console.info(`Alpha fixtures ready with ${demoArtists.length} artists.`);
 }
 
 try {

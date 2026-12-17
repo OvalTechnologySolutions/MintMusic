@@ -4,8 +4,10 @@ import { MerchFormats, MerchIcon } from './Merch';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import Image from 'next/image';
 import { mediaProviders, providerKeys, validMediaLink, uploadLimits, localAudioLimit, TERMS_VERSION, SONG_PRICE_CENTS,
-  type MediaStatusResponse, type Page, type SceneSummary, type User } from '@mintmusic/shared';
-import { api, price, useData } from './client';
+  type MediaStatusResponse, type User } from '@mintmusic/shared';
+import { genreKey, type CatalogRelease } from './catalog';
+import { SongFields } from './SongFields';
+import { api, price, useData, usePages } from './client';
 
 type Release = { id: string; title: string; published: boolean; mediaAssetId: string | null; streamPolicy: string; creatorId: string };
 type Catalog = { releases: Release[] };
@@ -140,7 +142,7 @@ export function SongDrop({ fixture }: { fixture: boolean }) {
   const prepared = useRef(new WeakMap<File, { startMs: number; asset: string }>());
   const multiple = format !== 'single';
   const lead = tracks.find(track => track.id === featured) ?? tracks[0];
-  const scenes = useData<Page<SceneSummary>>('scenes?limit=50');
+  const available = usePages<CatalogRelease>('discover', 0);
   const catalog = useData<Catalog>(fixture ? 'alpha/releases/mine' : null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
@@ -198,10 +200,10 @@ export function SongDrop({ fixture }: { fixture: boolean }) {
         recordings.push({ mediaAssetId, trackNumber: index + 1, title: track.title.trim() });
       }
       const { release } = await api<{ release: Release }>('alpha/releases', {
-        title: data.get('title'), type: format, sceneSlug: data.get('scene'),
+        title: data.get('title'), type: format, city: data.get('city'),
         ...(multiple ? { tracks: recordings, featuredTrackNumber: tracks.indexOf(lead) + 1 } : { mediaAssetId: recordings[0].mediaAssetId }),
         ...links,
-        genreTags: scenes.data?.items.filter(scene => scene.slug === data.get('scene')).map(scene => scene.genre),
+        genreTags: [genreKey(String(data.get('genre')))],
         priceCents: SONG_PRICE_CENTS, streamPolicy: 'public_full',
       });
       const path = 'alpha/releases/' + release.id;
@@ -233,8 +235,8 @@ export function SongDrop({ fixture }: { fixture: boolean }) {
       <label>{multiple ? formats[format] : 'Song'} title<input name="title" required maxLength={160} /></label>
       <p>Collectors pay {price(SONG_PRICE_CENTS)} per song.</p>
       <MediaInput kind="cover" />
-      <label>Scene<select name="scene" required><option value="">Choose a scene</option>
-        {scenes.data?.items.map(scene => <option key={scene.slug} value={scene.slug}>{scene.name}</option>)}</select></label>
+      <SongFields genres={available.data?.items.flatMap(row =>
+        row.tracks.flatMap(track => track.genres?.length ? track.genres : row.genres))} />
       <h2>{multiple ? 'Tracklist' : 'Recording'}</h2>
       {multiple && <p>Select multiple MP3 or WAV files or add them individually. Choose which song plays first in Fresh Finds.</p>}
       {(multiple || !tracks.length) && <>
@@ -284,7 +286,7 @@ export function SongDrop({ fixture }: { fixture: boolean }) {
       <label><input type="checkbox" required /> I control 100% of the rights and authorize full playback under {TERMS_VERSION}.</label>
       <button className="primary">Publish {formats[format]} to Discover</button>
     </fieldset></form>
-    <p role="status">{notice || scenes.error?.message || catalog.error?.message}</p>
+    <p role="status">{notice || catalog.error?.message}</p>
   </article></>;
 }
 

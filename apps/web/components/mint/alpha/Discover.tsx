@@ -2,7 +2,7 @@ import { MerchIcon } from './Merch';
 import Image from 'next/image';
 import { useState } from 'react';
 import { CoverArt } from '../player/CoverArt';
-import { songKey, usePages, useData } from './client';
+import { api, songKey, usePages, useData } from './client';
 import { type CatalogRelease, genreName, searchCatalog } from './catalog';
 import type { Player } from './Player';
 
@@ -25,7 +25,7 @@ export function Discover({ player, revision, artistId, back }: { player: Player;
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
         <circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/>
       </svg>
-      <input type="search" aria-label="Search by artist, genre, location or song title" placeholder="Artist, genre, location or song title"
+      <input type="search" aria-label="Search by artist, genre, city or song title" placeholder="Artist, genre, city or song title"
         value={query} onChange={event => { setQuery(event.target.value); setLimit(10); }} />
     </label>
     {artists.error && <button onClick={artists.retry}>Retry artists</button>}
@@ -51,7 +51,7 @@ export function Discover({ player, revision, artistId, back }: { player: Player;
 
 export type ArtistCard = { id: string; name: string; photo: string | null; count: number };
 export type Drop = { id: string; body: string; mediaUrl: string };
-export type ArtistInfo = Omit<ArtistCard, 'count'> & { city?: string; bio: string; links: string[]; posts: Drop[] };
+export type ArtistInfo = Omit<ArtistCard, 'count'> & { following?: boolean; canFollow?: boolean; city?: string; bio: string; links: string[]; posts: Drop[] };
 const releaseCount = (n: number) => n + (n === 1 ? ' release' : ' releases');
 
 export function ArtistIcon({ name, photo }: Pick<ArtistCard, 'name' | 'photo'>) {
@@ -60,6 +60,25 @@ export function ArtistIcon({ name, photo }: Pick<ArtistCard, 'name' | 'photo'>) 
     {photo ? <Image unoptimized src={photo} width={160} height={160} alt="" /> :
       name.split(/\s+/).slice(0, 2).map(word => word[0]).join('').toUpperCase()}
   </span>;
+}
+
+function FollowArtist({ artist }: { artist: ArtistInfo }) {
+  const [following, setFollowing] = useState(!!artist.following);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  return <div className="alpha-row"><button className={following ? '' : 'primary'} disabled={busy} aria-pressed={following}
+    onClick={async () => {
+      setBusy(true);
+      setError('');
+      try {
+        const result = await api<{ following: boolean }>('alpha/follow/' + encodeURIComponent(artist.id), {},
+          { method: following ? 'DELETE' : 'POST' });
+        setFollowing(result.following);
+      } catch (reason) { setError((reason as Error).message); }
+      finally { setBusy(false); }
+    }}>{following ? 'Following · Unfollow' : 'Follow artist'}</button>
+    {error && <span role="alert">{error}</span>}
+  </div>;
 }
 
 export function PublicArtist({ artistId, player, revision }: { artistId: string; player: Player; revision: number }) {
@@ -72,6 +91,7 @@ export function PublicArtist({ artistId, player, revision }: { artistId: string;
     <div className="artist-hero">
       <ArtistIcon {...artist} />
       <div><h1>{artist.name}</h1><small>{[artist.city, releaseCount(music.data.items.length)].filter(Boolean).join(' · ')}</small>
+        {artist.canFollow && <FollowArtist key={artist.id} artist={artist} />}
         {artist.bio && <p>{artist.bio}</p>}
         <div className="artist-links">{artist.links.map((url, i) => <a key={i} href={url} target="_blank" rel="noopener noreferrer">
           {new URL(url).hostname.replace(/^www\./, '')} ↗</a>)}</div>
@@ -93,7 +113,9 @@ function SongRows({ results, player }: { results: ReturnType<typeof searchCatalo
   }] : []);
   return <>
       <div className="mint-results">{results.slice(0, count).map(({ release, track }) => {
-        const { artist, city, genres, releaseId, coverUrl } = release;
+        const { artist, releaseId, coverUrl } = release;
+        const city = track.city ?? release.city;
+        const genres = track.genres?.length ? track.genres : release.genres;
         const { title, trackId } = track;
         const kind = player.purchased.has(songKey({ releaseId, trackId })) ? 'full' : track.kind;
         return <button key={releaseId + ':' + trackId} disabled={!kind}

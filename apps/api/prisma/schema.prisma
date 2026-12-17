@@ -244,6 +244,8 @@ model MediaAsset {
 }
 
 model Release {
+  city String?
+  removedAt DateTime? @map("removed_at")
   gifts SongGift[]
   downloads SongDownload[]
   showOnPage Boolean @default(true) @map("show_on_page")
@@ -303,6 +305,9 @@ model Release {
 }
 
 model Track {
+  city String?
+  removedAt DateTime? @map("removed_at")
+  genreTags String[] @default([]) @map("genre_tags")
   gifts SongGift[]
   downloads SongDownload[]
   saves LikedSong[]
@@ -356,6 +361,7 @@ model Follow {
 }
 
 model LikedSong {
+  hidden Boolean @default(false)
   trackId String? @map("track_id")
   track Track? @relation(fields: [trackId], references: [id], onDelete: SetNull)
   userId    String   @map("user_id")
@@ -370,6 +376,7 @@ model LikedSong {
 }
 
 model Purchase {
+  hidden Boolean @default(false)
   gifted Boolean @default(false)
   walletTransactionId String?            @unique @map("wallet_transaction_id")
   walletTransaction   WalletTransaction? @relation("Purchase_walletTransaction", fields: [walletTransactionId], references: [id], onDelete: Restrict)
@@ -942,6 +949,7 @@ model CollectorSeries {
 }
 
 model CollectorEdition {
+  hidden Boolean @default(false)
   id             String              @id @default(cuid())
   createdAt      DateTime            @default(now()) @map("created_at")
   updatedAt      DateTime            @updatedAt @map("updated_at")
@@ -1144,6 +1152,7 @@ model ListenerProfile {
 }
 
 model SongGift {
+  hidden Boolean @default(false)
   id          String @id @default(cuid())
   codeHash    String @unique @map("code_hash")
   releaseId   String @map("release_id")

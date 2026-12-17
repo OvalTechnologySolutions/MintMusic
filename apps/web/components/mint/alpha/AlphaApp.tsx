@@ -169,6 +169,7 @@ function Workspace({ context, reload, plans }: { context: Context; plans: () => 
       if (result.license) setLicense(null);
       setNotice(result.edition ? 'Collected edition #' + result.edition.serialNumber + ' / ' + result.edition.supply :
         result.license ? 'License issued. Download your receipt in Collection.' : order.title + ' · Confirmed');
+      if (order.path === 'collection/item') player.clearPurchases();
       if (order.song) {
         player.collected(order.song);
         wallet.retry();
@@ -194,10 +195,10 @@ function Workspace({ context, reload, plans }: { context: Context; plans: () => 
       {license && <License key={license} releaseId={license} checkout={checkout} close={() => setLicense(null)} />}
       {tab === 'Discover' && <Discover {...{ player, revision, artistId }} back={() => setTab('Discover')} />}
       {tab === 'Mint Player' && <PlayerSlider collection={showCollection} change={setShowCollection} />}
-      {access.collector && <MintPlayer library={showCollection ? (liked ? player.likes.data?.items : collection.data?.items)?.flatMap(tracksFor) ?? [] : null}
+      {access.collector && <MintPlayer library={showCollection ? (liked ? player.likes.data?.items : collection.data?.items)?.filter(item => !item.hidden).flatMap(tracksFor) ?? [] : null}
         visible={tab === 'Mint Player'} license={setLicense} {...{ player, collect, owned, revision }} />}
       {tab === 'Mint Player' && <section id="player-shelf" className="player-shelf">
-        {showCollection ? <Library owned={editions} {...{ player, checkout, revision, liked, setLiked }} items={collection.data?.items} /> :
+        {showCollection ? <Library refresh={() => setRevision(value => value + 1)} owned={editions} {...{ player, checkout, revision, liked, setLiked }} items={collection.data?.items} /> :
           <ListeningHistory player={player} />}
       </section>}
       {tab === 'Market' && <Market {...{ checkout, revision }} />}
@@ -223,7 +224,7 @@ function Workspace({ context, reload, plans }: { context: Context; plans: () => 
     <dialog ref={dialog} aria-labelledby="confirm-title" onCancel={event => { if (busy) event.preventDefault(); }} onClose={() => { player.cancelReview(); setOrder(null); }}>
       {order && <><small>{context.sandbox ? 'Alpha sandbox · No real charge' : 'Review transaction'}</small>
         <h2 id="confirm-title">{order.title}</h2><p>{order.details}</p>
-        {order.cents !== 0 && <><strong>{order.cents < 0 ? 'Add ' : 'Total '}{price(Math.abs(order.cents))}</strong>
+        {order.cents !== 0 && <><strong>{order.path === 'collection/item' ? 'Refund ' : order.cents < 0 ? 'Add ' : 'Total '}{price(Math.abs(order.cents))}</strong>
           <p>Balance after: {formatUsdMicros(remaining.toString())}</p></>}
         {remaining < 0n && <p>Insufficient funds. Add funds in Account.</p>}
         {error && <p role="alert">{error}</p>}

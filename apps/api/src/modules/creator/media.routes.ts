@@ -124,11 +124,12 @@ export const catalogRouter = Router();
 const providerLink = (key: ProviderKey) => z.string().trim().refine(value => validMediaLink(key, value)).optional();
 catalogRouter.use(requireInternalUser, ensureDatabase, requireAlphaIfSandbox, requireApprovedCreator);
 const discovery = {
+  city: text(100).optional(),
   tempoBpm: z.number().int().min(30).max(300).optional(), moodTags: z.array(slug).max(15).optional(),
   streamPolicy: z.enum(['owned','public_full','preview_only']).optional(), sceneSlug: slug.optional(),
 };
 catalogRouter.post('/releases', async (req, res) => {
-  const { tracks, featuredTrackNumber, ...body } = z.object({ ...discovery, title: text(160), description: text(4000).optional(), genreTags: z.array(slug).max(20).optional(),
+  const { tracks, featuredTrackNumber, ...body } = z.object({ ...discovery, title: text(160), description: text(4000).optional(), genreTags: z.array(text(80)).max(20).optional(),
     type: z.enum(['single','ep','album','music_video','visualizer']), coverUrl: https.optional(), currency: z.literal('usd').optional(),
     featuredTrackNumber: z.number().int().positive().optional(),
     youtubeUrl: providerLink('youtubeUrl'), spotifyUrl: providerLink('spotifyUrl'),
@@ -162,7 +163,7 @@ catalogRouter.post('/releases', async (req, res) => {
     if (body.sceneSlug && !await tx.scene.findUnique({ where: { slug: body.sceneSlug } })) throw new NotFoundError('Scene not found');
     const created = await tx.release.create({
       data: { ...body, creatorId, tracks: tracks ? { create: tracks.map(track => ({
-        ...track, durationMs: assets.find(asset => asset.id === track.mediaAssetId)?.durationMs,
+        ...track, city: body.city, genreTags: body.genreTags, durationMs: assets.find(asset => asset.id === track.mediaAssetId)?.durationMs,
       })) } : undefined },
       include: { tracks: { orderBy: { trackNumber: 'asc' } } },
     });
@@ -182,7 +183,7 @@ catalogRouter.patch('/releases/:id/discovery', async (req, res) => {
   const db = await getPrisma();
   const release = await db.release.findFirst({ where: { id: id.parse(req.params.id), creatorId: actor(req) }, include: { tracks: true } });
   if (!release) throw new NotFoundError();
-  if (input.featuredTrackId && !release.tracks.some(track => track.id === input.featuredTrackId)) throw new NotFoundError('Unknown track');
+  if (input.featuredTrackId && !release.tracks.some(track => !track.removedAt && track.id === input.featuredTrackId)) throw new NotFoundError('Unknown track');
   if (input.sceneSlug && !await db.scene.findUnique({ where: { slug: input.sceneSlug } })) throw new NotFoundError('Unknown scene');
   if (input.streamPolicy === 'public_full' && !release.rightsAttestedAt) throw new AppError('Attestation required', 403, 'RIGHTS_REQUIRED');
   if (release.offerType === 'micro_drop' && input.streamPolicy && input.streamPolicy !== 'owned') throw new AppError('Paid media', 403, 'FORBIDDEN');
@@ -194,7 +195,7 @@ catalogRouter.patch('/releases/:id/discovery', async (req, res) => {
 });
 catalogRouter.patch('/releases/:id/publish', async (req, res) => {
   const db = await getPrisma();
-  const release = await db.release.findFirst({ where: { id: id.parse(req.params.id), creatorId: actor(req) } });
+  const release = await db.release.findFirst({ where: { id: id.parse(req.params.id), creatorId: actor(req), removedAt: null } });
   if (!release) throw new NotFoundError();
   if (!release.rightsAttestedAt) throw new AppError('Attestation required', 403, 'RIGHTS_REQUIRED');
   if ((release.priceCents > 0 && !standardAlphaSong(release)) || release.syncEnabled) await verified(db, actor(req));
@@ -208,9 +209,9 @@ catalogRouter.get(
   asyncHandler(async (req: AuthedRequest, res) => {
     const db = await getPrisma();
     const releases = await db.release.findMany({
-      where: { creatorId: req.userId! },
+      where: { creatorId: req.userId!, removedAt: null },
       orderBy: { createdAt: 'desc' },
-      include: { tracks: { include: { mediaAsset: { select: { id: true, processingStatus: true, drmStatus: true, previewStartMs: true } } } } },
+      include: { tracks: { where: { removedAt: null }, include: { mediaAsset: { select: { id: true, processingStatus: true, drmStatus: true, previewStartMs: true } } } } },
     });
     res.json({ releases });
   })

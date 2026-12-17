@@ -4,7 +4,7 @@ export default function manifest(): MetadataRoute.Manifest {
   return {
     name: 'mintmusic — fresh pressings, every day.',
     short_name: 'mintmusic',
-    description: 'Explore local scenes, hear 20-second previews and collect exclusive recordings.',
+    description: 'Discover music by city, hear 20-second previews and collect exclusive recordings.',
     id: '/',
     start_url: '/',
     scope: '/',

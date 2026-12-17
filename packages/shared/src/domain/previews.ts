@@ -26,7 +26,6 @@ export interface PreviewItem extends ReleaseMedia {
   verified: boolean;
   syncEnabled: boolean;
   coverUrl: string | null;
-  sceneSlug: string | null;
   city: string | null;
   genre: string[];
   bpm: number | null;

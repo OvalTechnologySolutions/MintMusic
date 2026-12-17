@@ -35,7 +35,7 @@ export const startPlayback: RequestHandler = async (req, res) => {
   if (kind === 'full' && !owned && release.creatorId !== userId) throw new ForbiddenError('Purchase required');
   const trackId = input.trackId ?? (kind === 'preview' ? release.featuredTrackId ?? undefined : undefined);
   if (kind === 'preview' && (!release.published || !release.rightsAttestedAt)) throw new NotFoundError();
-  const asset = trackId ? release.tracks.find(track => track.id === trackId)?.mediaAsset : release.mediaAsset;
+  const asset = trackId ? release.tracks.find(track => track.id === trackId && (!track.removedAt || (kind === 'full' && owned)))?.mediaAsset : release.mediaAsset;
   if (!asset || asset.privateProof || asset.processingStatus !== 'ready' || asset.creatorId !== release.creatorId) throw new NotFoundError('Media unavailable');
   if (kind === 'preview' && !asset.durationMs) throw new NotFoundError('Preview unavailable');
   const sessionId = newSessionId();

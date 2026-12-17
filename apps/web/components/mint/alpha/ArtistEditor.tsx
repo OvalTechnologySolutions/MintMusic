@@ -1,3 +1,5 @@
+import { SongFields } from './SongFields';
+import { genreKey } from './catalog';
 import { MerchIcon } from './Merch';
 import { SendGift } from './Gifts';
 import { useRef, useState } from 'react';
@@ -9,7 +11,7 @@ import { PREVIEW_MS } from '@mintmusic/shared';
 import type { Player } from './Player';
 
 type Recording = { id: string; durationMs: number | null; previewStartMs: number };
-type Song = { id: string; title: string; mediaAsset: Recording | null };
+type Song = { city: string | null; genreTags: string[]; id: string; title: string; mediaAsset: Recording | null };
 type Release = Song & { showOnPage: boolean; tracks: Song[]; featuredTrackId: string | null };
 type Defaults = Pick<ArtistInfo, 'links' | 'photo' | 'bio'>;
 type Inventory = { defaults: Defaults | null; hasPublicProfile: boolean; releases: Release[]; posts: (Drop & { showOnPage: boolean })[] };
@@ -85,12 +87,13 @@ export function ArtistEditor({ artistId, player, refresh }: { artistId: string; 
             <details open={opened.includes(release.id)} onToggle={event => {
               const open = event.currentTarget.open;
               setOpened(ids => open === ids.includes(release.id) ? ids : open ? [...ids, release.id] : ids.filter(id => id !== release.id));
-            }}><summary>Edit previews · {release.tracks.length || 1}</summary>
+            }}><summary>Edit songs & previews · {release.tracks.length || 1}</summary>
               {(release.tracks.length ? release.tracks : [release]).map(song => {
                 const asset = song.mediaAsset;
                 const gift = release.tracks.length && asset ? <SendGift releaseId={release.id} trackId={song.id} title={song.title} /> : null;
-                if (!asset?.durationMs || asset.durationMs < PREVIEW_MS) return <div key={song.id}><p>{song.title} · Requires at least 20 seconds of audio.</p>{gift}</div>;
-                return <form key={song.id} className="page-row" onSubmit={event => {
+                const editor = <SongEditor song={song} releaseId={release.id} isTrack={!!release.tracks.length} save={save} />;
+                if (!asset?.durationMs || asset.durationMs < PREVIEW_MS) return <div key={song.id}>{editor}<p>{song.title} · Requires at least 20 seconds of audio.</p>{gift}</div>;
+                return <div key={song.id}>{editor}<form className="page-row" onSubmit={event => {
                   event.preventDefault();
                   const startMs = Math.round(Number(new FormData(event.currentTarget).get('start')) * 1000);
                   save(() => api('alpha/media/' + asset.id + '/preview', { startMs }, { method: 'PUT' }), 'Preview saved for ' + song.title + '.');
@@ -104,7 +107,7 @@ export function ArtistEditor({ artistId, player, refresh }: { artistId: string; 
                     <button type="button"
                       onClick={() => change({ releaseId: release.id, trackId: song.id })}>Feature first</button>)}
                   {gift}
-                </form>;
+                </form></div>;
               })}
             </details>
           </article>)}
@@ -163,4 +166,42 @@ function Identity({ initial, defaults, busy, publish }: { defaults: Defaults | n
     <div className="alpha-row">{links.length < 10 && <button type="button" onClick={() => setLinks([...links, ''])}>Add link</button>}
       <button className="primary">Save public profile</button></div>
   </fieldset></form></article>;
+}
+
+function SongEditor({ song, releaseId, isTrack, save }: {
+  song: Song; releaseId: string; isTrack: boolean;
+  save: (action: () => Promise<unknown>, success: string) => Promise<void>;
+}) {
+  const target = { releaseId, ...(isTrack ? { trackId: song.id } : {}) };
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [confirmation, setConfirmation] = useState('');
+  return <section className="edit-song">
+    <form onSubmit={event => {
+      event.preventDefault();
+      const data = new FormData(event.currentTarget);
+      void save(() => api('artist-page/song', { ...target, title: data.get('title'), city: data.get('city'),
+        genre: genreKey(String(data.get('genre'))) }, { method: 'PATCH' }), 'Song updated.');
+    }}>
+      <label>Title<input name="title" required maxLength={160} defaultValue={song.title} /></label>
+      <SongFields city={song.city} genre={song.genreTags[0]} />
+      <button className="primary">Save song</button>
+    </form>
+    <button className="remove-song" type="button" onClick={() => { setConfirmation(''); dialog.current?.showModal(); }}>Remove song</button>
+    <dialog ref={dialog} aria-label="Remove song">
+      <form onSubmit={event => {
+        event.preventDefault();
+        if (confirmation !== 'delete song') return;
+        dialog.current?.close();
+        void save(() => api('artist-page/song', { ...target, confirmation }, { method: 'DELETE' }), 'Song removed from distribution.');
+      }}>
+        <h2>Remove “{song.title}”?</h2>
+        <p>This removes the song from discovery, your public page and new purchases. Existing collectors keep their copies.</p>
+        <label>Type <strong>delete song</strong> to confirm
+          <input autoComplete="off" autoCapitalize="none" value={confirmation} onChange={e => setConfirmation(e.target.value)} />
+        </label>
+        <div className="alpha-row"><button type="button" onClick={() => dialog.current?.close()}>Cancel</button>
+          <button className="remove-song" disabled={confirmation !== 'delete song'}>Delete song</button></div>
+      </form>
+    </dialog>
+  </section>;
 }

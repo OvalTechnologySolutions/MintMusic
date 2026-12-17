@@ -311,7 +311,7 @@ export function usePlayer(collector = true) {
   }
   const player = <>{deck('preview')}{deck('full')}</>;
   return { player, historyRevision, session, playing, playQueue, stop, queue, position, selection, toggle, seek, radio,
-    review, cancelReview, collected, purchased, needsRetry, retryPlayback,
+    review, cancelReview, collected, purchased, clearPurchases: () => { stop(); setPurchased(new Set()); }, needsRetry, retryPlayback,
     elapsed, duration, waiting, countdown, repeat, toggleRepeat, error, likes, like, saving };
 }
 export function wrap(index: number, length: number) {

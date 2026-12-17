@@ -1,9 +1,9 @@
 import { useImperativeHandle, useRef, useState, type Ref } from 'react';
 import Image from 'next/image';
-import type { SceneSummary, SupporterStatusResponse, User } from '@mintmusic/shared';
+import type { SupporterStatusResponse, User } from '@mintmusic/shared';
 import { api, useData, usePages } from './client';
 import type { OwnedEdition } from './Collection';
-import { genreName, type CatalogRelease } from './catalog';
+import { genreOptions, genreName, type CatalogRelease } from './catalog';
 
 type Profile = { bio: string; photo: string | null; links: string[]; genres: string[]; artists: string[] };
 const empty: Profile = { bio: '', photo: null, genres: [], artists: [], links: [] };
@@ -62,12 +62,11 @@ function ProfileContent({ initial, name, revision, saved, startEditing }: { star
   const [error, setError] = useState('');
   const editions = usePages<OwnedEdition>('market/editions/mine', revision);
   const pass = useData<SupporterStatusResponse>('supporter/me', revision);
-  const scenes = usePages<SceneSummary>('scenes', 0);
   const catalog = usePages<CatalogRelease>('discover', revision);
-  const genres = [...new Set([...draft.genres, ...(scenes.data?.items.map(scene => scene.genre) ?? []),
-    ...(catalog.data?.items.flatMap(row => row.genres) ?? [])])].sort();
+  const genres = genreOptions([...draft.genres, ...(catalog.data?.items.flatMap(row =>
+    row.tracks.flatMap(track => track.genres?.length ? track.genres : row.genres)) ?? [])]);
   const artists = [...new Set(catalog.data?.items.map(item => item.artist))].sort();
-  const badges = [...new Set(editions.data?.items.flatMap(item => [item.title + ' #' + item.serialNumber, ...(item.first100 ? ['First 100'] : [])]))];
+  const badges = [...new Set(editions.data?.items.filter(item => !item.hidden).flatMap(item => [item.title + ' #' + item.serialNumber, ...(item.first100 ? ['First 100'] : [])]))];
   if (pass.data?.subscription?.status === 'active') badges.push('Mint Collector');
   const photo = <div className="mint-portrait"><Portrait photo={draft.photo} /></div>;
   if (!editing) return <>
@@ -112,7 +111,7 @@ function ProfileContent({ initial, name, revision, saved, startEditing }: { star
       return <button key={value} type="button" aria-pressed={selected} onClick={() => setDraft({ ...draft,
         genres: selected ? draft.genres.filter(item => item !== value) : [...draft.genres, value] })}>{genreName(value)}</button>;
     })}</div>
-    {(catalog.error || scenes.error) && <button type="button" onClick={() => { catalog.retry(); scenes.retry(); }}>Retry suggestions</button>}
+    {catalog.error && <button type="button" onClick={catalog.retry}>Retry suggestions</button>}
     <small>Favorite five</small>
     <datalist id="mint-artists">{artists.map(name => <option key={name} value={name} />)}</datalist>
     {Array.from({ length: 5 }, (_, i) => <input key={i} list="mint-artists" name="artist" maxLength={100}

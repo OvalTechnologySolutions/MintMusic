@@ -31,7 +31,7 @@ export function standardAlphaSong(release: { type: string; offerType: string }) 
 export async function offering(tx: Tx, releaseId: string, buyerId?: string, purpose: 'song' | 'other' = 'other') {
   await tx.$queryRaw`SELECT id FROM releases WHERE id = ${releaseId} FOR UPDATE`;
   const release = await tx.release.findFirst({ where: { id: releaseId, published: true, currency: 'usd' }, include: {
-    splits: { select: { beneficiaryId: true, shareBps: true } }, tracks: { select: { id: true, title: true } },
+    splits: { select: { beneficiaryId: true, shareBps: true } }, tracks: { where: { removedAt: null }, select: { id: true, title: true } },
   } });
   if (!release) throw new NotFoundError();
   if (release.creatorId === buyerId || release.splits.some(split => split.beneficiaryId === buyerId)) throw new AppError('Cannot buy your own offering', 403, 'FORBIDDEN');

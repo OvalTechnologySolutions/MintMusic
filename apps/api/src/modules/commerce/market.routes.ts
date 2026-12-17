@@ -93,7 +93,7 @@ marketRouter.get('/market/editions/mine', ...member, async (req, res) => {
   });
   res.json(page(rows.map(row => ({ ...editionDto(row, row.series.supply), ...badgeDetails(row.series),
     tier: row.series.tier, priceCents: row.listings[0]?.priceCents ?? row.series.primaryPriceCents,
-    first100: row.primaryBuyerId === actor(req) && row.serialNumber <= 100 })), query.limit));
+    hidden: row.hidden, first100: row.primaryBuyerId === actor(req) && row.serialNumber <= 100 })), query.limit));
 });
 
 marketRouter.get(['/market/editions/:id', '/editions/:id'], ensureDatabase, async (req, res) => {
@@ -157,7 +157,7 @@ marketRouter.post(['/market/listings/:id/purchase', '/listings/:id/buy'], ...mem
   ], { editionId, listingId, releaseId: release.id, splits: release.splits, rightsVersion: release.rightsVersion });
   const now = new Date();
   await tx.collectorListing.update({ where: { id: listingId }, data: { status: 'sold', buyerId, soldAt: now } });
-  const edition = await tx.collectorEdition.update({ where: { id: editionId }, data: { ownerId: buyerId, acquiredAt: now, transferCount: { increment: 1 } } });
+  const edition = await tx.collectorEdition.update({ where: { id: editionId }, data: { ownerId: buyerId, hidden: false, acquiredAt: now, transferCount: { increment: 1 } } });
   await tx.collectorTransfer.create({ data: { listingId, editionId, fromUserId: sellerId, toUserId: buyerId, priceCents, artistMicros, platformMicros, sellerMicros, walletTransactionId: transaction.id } });
   return { transactionId: transaction.id, body: { transaction, edition: editionDto(edition, listing.edition.series.supply), wallet: await wallet(tx, buyerId) } };
 }));

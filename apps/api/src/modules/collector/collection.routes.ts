@@ -3,7 +3,8 @@ import { z } from 'zod';
 import { env } from '../../config/env.js';
 import { demoWav, localAudioDirectory } from '../../lib/storage/demo.js';
 import { storageClient } from '../../lib/storage/s3.js';
-import { sandboxOnly } from '../../services/ledger.js';
+import { returnSong } from '../../services/song-return.js';
+import { command, sandboxOnly } from '../../services/ledger.js';
 import { Router } from 'express';
 import type { Prisma } from '@prisma/client';
 import { ownsSong, songAccess } from '../../services/ownership.js';
@@ -19,6 +20,35 @@ import { NotFoundError } from '../../lib/errors.js';
 export const collectionRouter = Router();
 
 collectionRouter.use(requireInternalUser, ensureDatabase, requireAlphaIfSandbox, requireCollector);
+
+const item = z.object({ kind: z.enum(['purchase','gift','like','edition']), itemId: id,
+  trackId: id.optional(), hidden: z.boolean() }).strict();
+collectionRouter.put('/item', async (req, res) => {
+  const { kind, itemId, trackId, hidden } = item.parse(req.body);
+  const userId = actor(req);
+  const db = await getPrisma();
+  const data = { hidden };
+  const result = kind === 'purchase' ? await db.purchase.updateMany({ where: { id: itemId, collectorId: userId }, data }) :
+    kind === 'gift' ? await db.songGift.updateMany({ where: { id: itemId, claimedById: userId }, data }) :
+    kind === 'like' ? await db.likedSong.updateMany({ where: { userId, releaseId: itemId, songKey: trackId ?? '' }, data }) :
+    await db.collectorEdition.updateMany({ where: { id: itemId, ownerId: userId }, data });
+  if (!result.count) throw new NotFoundError();
+  res.json({ hidden });
+});
+
+collectionRouter.delete('/item', async (req, res) => {
+  sandboxOnly();
+  const input = z.object({ kind: z.enum(['gift','purchase']), itemId: id, expectedCents: z.number().int().nonnegative() }).strict().parse(req.body);
+  const userId = actor(req);
+  const result = await command(userId, 'return_song', req.get('Idempotency-Key'), input, async (tx, key) => {
+    if (input.kind === 'purchase') return returnSong(tx, userId, input.itemId, input.expectedCents, key);
+    if (input.expectedCents !== 0) throw new NotFoundError();
+    const removed = await tx.songGift.deleteMany({ where: { id: input.itemId, claimedById: userId, trackId: { not: null } } });
+    if (!removed.count) throw new NotFoundError();
+    return { body: { refundedCents: 0 } };
+  });
+  res.status(result.status).json(result.body);
+});
 
 /** GET /v1/collection — owned digital assets */
 collectionRouter.get(
@@ -42,22 +72,26 @@ collectionRouter.get(
       where: { claimedById: req.userId!, trackId: { not: null }, release: { purchases: { none: { collectorId: req.userId!, songKey: '' } } } },
       include: { track: true, release: { include: { creator: { include: { creatorProfile: true } } } } },
     });
-    const singles = gifts.map(({ release, track, claimedAt }) => ({
+    const singles = gifts.map(({ id, hidden, release, track, claimedAt }) => ({
+      giftId: id, hidden, amountCents: 0,
       releaseId: release.id, trackId: track!.id, type: 'single', title: track!.title, coverUrl: release.coverUrl,
       creatorName: release.creator.creatorProfile?.displayName ?? release.creator.name,
       priceCents: release.priceCents, purchasedAt: claimedAt!, gifted: true,
     }));
+    const tracks = [];
     for (const p of purchases) {
       if (!p.songKey) continue;
       const track = p.release.tracks.find(t => t.id === p.songKey);
-      if (track) singles.push({
+      if (track) tracks.push({
+        purchaseId: p.id, hidden: p.hidden, amountCents: p.amountCents,
         releaseId: p.releaseId, trackId: track.id, type: 'single', title: track.title, coverUrl: p.release.coverUrl,
         creatorName: p.release.creator.creatorProfile?.displayName ?? p.release.creator.name,
         priceCents: p.release.priceCents, purchasedAt: p.purchasedAt, gifted: p.gifted,
       });
     }
     res.json({
-      items: [...singles, ...purchases.filter(p => !p.songKey).map((p) => ({
+      items: [...singles, ...tracks, ...purchases.filter(p => !p.songKey).map((p) => ({
+        purchaseId: p.id, hidden: p.hidden, amountCents: p.amountCents,
         releaseId: p.releaseId,
         title: p.release.title,
         type: p.release.type,
@@ -93,10 +127,10 @@ collectionRouter.get('/history', ...member, async (req, res) => {
   const releases = await db.release.findMany({
     where: { id: { in: sessions.map(row => row.releaseId) },
       OR: [{ published: true, creator: { creatorStatus: 'approved' } }, { purchases: { some: { collectorId: userId } } }, { gifts: { some: { claimedById: userId } } }] },
-    select: { id: true, title: true, coverUrl: true, priceCents: true, creatorId: true,
+    select: { id: true, title: true, coverUrl: true, priceCents: true, creatorId: true, published: true,
       ...songAccess(userId),
       creator: { select: { name: true, creatorProfile: { select: { displayName: true } } } },
-      tracks: { select: { id: true, title: true } } },
+      tracks: { select: { id: true, title: true, removedAt: true } } },
   });
   const catalog = new Map(releases.map(row => [row.id, row]));
   const items = sessions.flatMap(session => {
@@ -106,6 +140,7 @@ collectionRouter.get('/history', ...member, async (req, res) => {
     if (session.trackId && !track) return [];
     // A previously public play may predate the collection requirement.
     const full = release.creatorId === userId || ownsSong(release, session.trackId);
+    if (!full && (!release.published || track?.removedAt)) return [];
     return [{ ...session, kind: full ? 'full' : 'preview', title: track?.title ?? release.title, coverUrl: release.coverUrl, priceCents: release.priceCents,
       artist: release.creator.creatorProfile?.displayName ?? release.creator.name }];
   });
@@ -118,14 +153,15 @@ const visibleSong = { published: true, rightsAttestedAt: { not: null }, creator:
 collectionRouter.get('/likes', async (req, res) => {
   const saved = await (await getPrisma()).likedSong.findMany({
     where: { userId: actor(req), release: visibleSong, OR: [
-      { trackId: null, release: { mediaAsset: playableSong } }, { track: { mediaAsset: playableSong } },
+      { trackId: null, release: { mediaAsset: playableSong } }, { track: { removedAt: null, mediaAsset: playableSong } },
     ] },
     orderBy: { savedAt: 'desc' },
     include: { track: { select: { title: true } }, release: { include: {
       creator: { select: { name: true, creatorProfile: { select: { displayName: true } } } },
     } } },
   });
-  res.json({ items: saved.map(({ release, track, trackId, savedAt }) => ({
+  res.json({ items: saved.map(({ release, track, trackId, savedAt, hidden }) => ({
+    hidden,
     releaseId: release.id, trackId, type: 'preview', title: track?.title ?? release.title, coverUrl: release.coverUrl,
     videoUrl: release.videoUrl, youtubeUrl: release.youtubeUrl, spotifyUrl: release.spotifyUrl,
     soundcloudUrl: release.soundcloudUrl, appleMusicUrl: release.appleMusicUrl,
@@ -139,7 +175,7 @@ collectionRouter.put('/likes/:id', async (req, res) => {
   const releaseId = id.parse(req.params.id);
   const trackId = id.optional().parse(req.query.trackId);
   const release = await db.release.findFirst({ where: { id: releaseId, ...visibleSong,
-    ...(trackId ? { tracks: { some: { id: trackId, mediaAsset: playableSong } } } : { mediaAsset: playableSong }) },
+    ...(trackId ? { tracks: { some: { id: trackId, removedAt: null, mediaAsset: playableSong } } } : { mediaAsset: playableSong }) },
     select: { id: true } });
   if (!release) throw new NotFoundError('Song unavailable');
   const key = { userId: actor(req), releaseId, songKey: trackId ?? '' };

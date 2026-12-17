@@ -652,3 +652,12 @@
 .alpha[data-theme=chrome] :is(.player-slider, .player-slider::before, nav button, .collection-tile .collection-art) { border-radius: 9px; }
 .alpha[data-theme=gold] .playback-hub { border-top: 2px solid #caa55c; }
 .alpha[data-theme=gold] nav { justify-content: space-evenly; }
+
+.alpha .edit-song { padding: 16px 0 10px; border-top: 1px solid #ffffff20; margin-top: 14px; }
+.alpha .edit-song > form { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,190px),1fr)); gap: 12px; align-items: end; }
+.alpha .edit-song > form label { margin: 0; min-width: 0; }
+.alpha button.remove-song { color: #ffb4b4; border: 1px solid #bb4148; background: #591c24; margin-block: 10px; }
+.alpha button.remove-song:hover:not(:disabled) { background: #902635; color: white; }
+.alpha .edit-song dialog { width: min(92vw,440px); overflow-wrap: anywhere; }
+.alpha .collection-piece details button { white-space: normal; }
+.alpha .collection-tools .collection-layout { flex-wrap: wrap; }

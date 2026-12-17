@@ -15,7 +15,7 @@ const body = z.object({ code: z.string().trim().toUpperCase().regex(/^GIFT-[A-F0
 async function recording(db: Tx, releaseId: string, trackId: string | null, creatorId?: string) {
   const release = await db.release.findFirst({
     where: { id: releaseId, creatorId, published: true, rightsAttestedAt: { not: null }, creator: { creatorStatus: 'approved' } },
-    include: { mediaAsset: true, _count: { select: { tracks: true } }, tracks: { where: { id: trackId ?? '' }, include: { mediaAsset: true } },
+    include: { mediaAsset: true, _count: { select: { tracks: true } }, tracks: { where: { id: trackId ?? '', removedAt: null }, include: { mediaAsset: true } },
       creator: { select: { name: true, creatorProfile: { select: { displayName: true } } } } },
   });
   const song = trackId ? release?.tracks[0] : release;

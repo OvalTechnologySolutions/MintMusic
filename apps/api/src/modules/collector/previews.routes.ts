@@ -14,36 +14,40 @@ export const previewsRouter = Router();
 previewsRouter.get('/previews/:id/audio', ensureDatabase, servePreview);
 const bpm = z.coerce.number().int().min(30).max(300).optional();
 previewsRouter.get('/previews', ensureDatabase, async (req, res) => {
-  const query = z.object({ ...paging, sceneSlug: slug.optional(), city: text(100).optional(), genre: slug.optional(), mood: slug.optional(),
+  const query = z.object({ ...paging, sceneSlug: slug.optional(), city: text(100).optional(), genre: text(80).optional(), mood: slug.optional(),
     minBpm: bpm, maxBpm: bpm, freshnessTier: z.enum(['new_release','rising','established']).optional(), featured: z.enum(['true','false']).optional(),
   }).strict().refine(input => (input.minBpm ?? 30) <= (input.maxBpm ?? 300)).parse(req.query);
   const db = await getPrisma();
   const playable: Prisma.MediaAssetWhereInput = { processingStatus: 'ready', durationMs: { gt: 0 }, privateProof: false,
     OR: [...(env.ALPHA_SANDBOX_MODE ? [{ isDemo: true }] : []), ...(isStorageConfigured() ? [{ isDemo: false }] : [])] };
+  const metadata = {
+    ...(query.genre ? { genreTags: { has: query.genre } } : {}),
+    ...(query.city ? { city: { equals: query.city, mode: 'insensitive' as const } } : {}),
+  };
   const userId = req.get('X-Internal-Secret') === env.INTERNAL_API_SECRET ? req.get('X-User-Id') : undefined;
   const rows = await db.release.findMany({ ...pageQuery(query), orderBy: [{ publishedAt: 'desc' }, { id: 'desc' }], where: {
     published: true, rightsAttestedAt: { not: null }, sceneSlug: query.sceneSlug, freshnessTier: query.freshnessTier,
-    OR: [{ mediaAsset: playable }, { tracks: { some: { mediaAsset: playable } } }],
-    ...(query.genre ? { genreTags: { has: query.genre } } : {}), ...(query.mood ? { moodTags: { has: query.mood } } : {}),
+    OR: [{ mediaAsset: playable, ...metadata }, { tracks: { some: { removedAt: null, mediaAsset: playable, ...metadata } } }],
+    ...(query.mood ? { moodTags: { has: query.mood } } : {}),
     ...(query.minBpm || query.maxBpm ? { tempoBpm: { gte: query.minBpm, lte: query.maxBpm } } : {}),
     creator: { creatorStatus: 'approved', ...(query.featured === 'true' ? { verifications: { some: { status: 'approved' } } } : {}) },
-    ...(query.city ? { scene: { city: { equals: query.city, mode: 'insensitive' } } } : {}),
-  }, include: { mediaAsset: { select: { durationMs: true } }, scene: true,
-    tracks: { where: { mediaAsset: playable }, orderBy: { trackNumber: 'asc' }, select: { id: true, title: true, trackNumber: true, mediaAsset: { select: { durationMs: true } } } },
+  }, include: { mediaAsset: { select: { durationMs: true } },
+    tracks: { where: { removedAt: null, mediaAsset: playable }, orderBy: { trackNumber: 'asc' }, select: { id: true, title: true, trackNumber: true, city: true, genreTags: true, mediaAsset: { select: { durationMs: true } } } },
     ...songAccess(userId || ''),
     creator: { select: { name: true, creatorProfile: true, verifications: { where: { status: 'approved' }, select: { id: true } } } } } });
   const result = page(rows, query.limit);
   const items = result.items.flatMap((row): PreviewItem[] => {
     const tracks = row.tracks.map(({ id, title, trackNumber }) => ({ id, title, trackNumber }));
     const songs = row.tracks.length ? [...row.tracks].sort((a, b) => Number(b.id === row.featuredTrackId) - Number(a.id === row.featuredTrackId))
-      : [{ id: null, title: row.title, mediaAsset: row.mediaAsset }];
-    return songs.map(song => ({ releaseId: row.id, priceCents: row.priceCents, trackId: song.id, title: song.title, creatorId: row.creatorId,
+      : [{ id: null, title: row.title, city: row.city, genreTags: row.genreTags, mediaAsset: row.mediaAsset }];
+    return songs.filter(song => (!query.genre || song.genreTags.includes(query.genre)) &&
+      (!query.city || song.city?.toLowerCase() === query.city.toLowerCase())).map(song => ({ releaseId: row.id, priceCents: row.priceCents, trackId: song.id, title: song.title, creatorId: row.creatorId,
       ...(row.type === 'album' || row.type === 'ep' ? { releaseType: row.type, releaseTitle: row.title, tracks } : {}),
       artist: row.creator.creatorProfile?.displayName ?? row.creator.name, verified: !!row.creator.verifications.length, syncEnabled: row.syncEnabled,
-      coverUrl: row.coverUrl, sceneSlug: row.sceneSlug, city: row.scene?.city ?? row.creator.creatorProfile?.city ?? null,
+      coverUrl: row.coverUrl, city: song.city,
       videoUrl: row.videoUrl, youtubeUrl: row.youtubeUrl, spotifyUrl: row.spotifyUrl,
       soundcloudUrl: row.soundcloudUrl, appleMusicUrl: row.appleMusicUrl,
-      genre: row.genreTags, bpm: row.tempoBpm, mood: row.moodTags, freshness: row.freshnessTier,
+      genre: song.genreTags, bpm: row.tempoBpm, mood: row.moodTags, freshness: row.freshnessTier,
       durationMs: Math.min(PREVIEW_MS, song.mediaAsset?.durationMs ?? 0), fullAccess: ownsSong(row, song.id) ? 'owned' : 'locked',
     }));
   });
@@ -91,22 +95,22 @@ previewsRouter.get('/discover', ...member, async (req, res) => {
     where: { published: true, ...(query.artistId ? { creatorId: query.artistId, showOnPage: true } : {}), creator: { creatorStatus: 'approved' } },
     select: {
       id: true, creatorId: true, title: true, genreTags: true, priceCents: true, coverUrl: true, rightsAttestedAt: true,
-      scene: { select: { city: true, countryCode: true, genre: true } },
+      city: true,
       creator: { select: { name: true, creatorProfile: { select: { displayName: true, city: true, countryCode: true, genreTags: true } } } },
       ...songAccess(actor(req)),
       mediaAsset: { select: { processingStatus: true, privateProof: true } },
-      tracks: { orderBy: { trackNumber: 'asc' }, select: { id: true, title: true, mediaAsset: { select: { processingStatus: true, privateProof: true } } } },
+      tracks: { where: { removedAt: null }, orderBy: { trackNumber: 'asc' }, select: { id: true, title: true, city: true, genreTags: true, mediaAsset: { select: { processingStatus: true, privateProof: true } } } },
     },
   });
   const result = page(rows, query.limit);
   res.json({ ...result, items: result.items.map(row => {
     const profile = row.creator.creatorProfile;
-    const tracks = row.tracks.length ? row.tracks : [{ id: null, title: row.title, mediaAsset: row.mediaAsset }];
+    const tracks = row.tracks.length ? row.tracks : [{ id: null, title: row.title, city: row.city, genreTags: row.genreTags, mediaAsset: row.mediaAsset }];
     return {
       creatorId: row.creatorId, releaseId: row.id, title: row.title, priceCents: row.priceCents, artist: profile?.displayName ?? row.creator.name, coverUrl: row.coverUrl,
-      city: row.scene?.city ?? profile?.city, country: row.scene?.countryCode ?? profile?.countryCode,
-      genres: row.genreTags.length ? row.genreTags : row.scene ? [row.scene.genre] : profile?.genreTags ?? [],
-      tracks: tracks.map(track => ({ trackId: track.id, title: track.title,
+      city: row.city ?? profile?.city, country: profile?.countryCode,
+      genres: row.genreTags.length ? row.genreTags : profile?.genreTags ?? [],
+      tracks: tracks.map(track => ({ trackId: track.id, title: track.title, city: track.city, genres: track.genreTags,
         kind: ownsSong(row, track.id) ? 'full' : row.rightsAttestedAt && track.mediaAsset?.processingStatus === 'ready' && !track.mediaAsset.privateProof ? 'preview' : null })),
     };
   }) });

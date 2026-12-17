@@ -264,7 +264,7 @@ describe.runIf(Boolean(database))('isolated alpha database', () => {
     await purchase('wallet/top-ups', { amountCents: 501 }).expect(400);
   }, 20000);
   it('filters previews, range-streams the exact segment, and rejects a substituted master', async () => {
-    const { body } = await request(app).get('/v1/previews?sceneSlug=lagos-alte&mood=chill&limit=1').expect(200);
+    const { body } = await request(app).get('/v1/previews?city=Lagos&mood=chill&limit=1').expect(200);
     expect(body.items).toHaveLength(1);
     expect(body.nextCursor).toBeTruthy();
     expect(body.items[0].durationMs).toBe(20000);
@@ -381,7 +381,7 @@ describe.runIf(Boolean(database))('isolated alpha database', () => {
       if (index === 2) await purchase('wallet/top-ups', { amountCents: 1000 }, userId).expect(201);
       const { body } = await purchase('supporter/subscribe', {}, userId).expect(201);
       expect(body.pool.poolMicros).toBe('4193000');
-      const plays = index === 0 ? ['lagos-alte-1', 'austin-indie-0'] : index === 1 ? ['london-garage-1'] : [];
+      const plays = index === 0 ? ['lagos-alte-1', 'austin-indie-0'] : index === 1 ? ['london-grime-1'] : [];
       for (const [position, releaseId] of plays.entries()) {
         await purchase('drops/' + releaseId + '/buy', {}, userId).expect(201);
         const session = await purchase('playback/sessions', { releaseId, kind: 'full' }, userId).expect(200);
@@ -440,6 +440,11 @@ describe.runIf(Boolean(database))('isolated alpha database', () => {
   });
   it('curates an artist page without changing purchased access or exposing private profile data', async () => {
     const other = 'artist-austin-indie';
+    // Simulate a new artist without a published page after checking the demo directory.
+    const demo = (await get('artist-pages?limit=50')).body.items.filter((a: { id: string }) => a.id.startsWith('artist-'));
+    expect(demo).toHaveLength(5);
+    expect(demo.every((a: { photo: string }) => a.photo?.startsWith('/artists/'))).toBe(true);
+    await db.artistPage.delete({ where: { creatorId: artist } });
     const profile = { name: 'Indigo Garden', photo: null, bio: 'New music', links: ['https://open.spotify.com/artist/test'] };
     const edit = (as: string) => request(app).put('/v1/artist-page').set(headers(as));
     const change = (body: object, as = artist) => request(app).patch('/v1/artist-page').set(headers(as)).send(body);
@@ -620,5 +625,59 @@ describe.runIf(Boolean(database))('isolated alpha database', () => {
     const songs = (await get('artist-page/songs', artist)).body.songs;
     expect(songs.find((s: {id: string}) => s.id === track.id).downloads).toBeGreaterThan(0);
     await get('artist-page/songs', buyer).expect(403);
+  });
+  it('hides and restores purchases and badges without changing their owner, then refunds exactly once', async () => {
+    const releaseId = 'tokyo-jazz-1';
+    const balance = async () => (await get('wallet')).body.spendingMicros;
+    const before = await balance();
+    const { body } = await purchase('drops/' + releaseId + '/purchase').expect(201);
+    const itemId = body.purchase.id;
+    const visibility = (kind: string, itemId: string, hidden: boolean, user = buyer) =>
+      request(app).put('/v1/collection/item').set(headers(user)).send({ kind, itemId, hidden });
+    await visibility('purchase', itemId, true, seller).expect(404);
+    await visibility('purchase', itemId, true).expect(200);
+    expect((await get('collection')).body.items).toContainEqual(expect.objectContaining({ purchaseId: itemId, hidden: true, amountCents: 25 }));
+    await purchase('playback/sessions', { releaseId }).expect(200);
+    await visibility('purchase', itemId, false).expect(200);
+    const badge = (await get('market/editions/mine')).body.items[0];
+    await visibility('edition', badge.id, true).expect(200);
+    expect((await get('market/editions/mine')).body.items[0].hidden).toBe(true);
+    await visibility('edition', badge.id, false).expect(200);
+    const refund = (expectedCents: number, key = randomUUID(), user = buyer) => request(app).delete('/v1/collection/item')
+      .set(headers(user)).set('Idempotency-Key', key).send({ kind: 'purchase', itemId, expectedCents });
+    await refund(900).expect(409);
+    await refund(25, randomUUID(), seller).expect(404);
+    const key = randomUUID();
+    await refund(25, key).expect(201);
+    await refund(25, key).expect(201);
+    await refund(25).expect(404);
+    expect(await balance()).toBe(before);
+    await purchase('playback/sessions', { releaseId }).expect(403);
+  });
+  it('edits one song, requires exact withdrawal confirmation and preserves prior buyers', async () => {
+    const releaseId = 'lagos-alte-album';
+    const track = await db.track.findFirstOrThrow({ where: { releaseId }, orderBy: { trackNumber: 'asc' } });
+    const song = { releaseId, trackId: track.id };
+    const edit = (user: string) => request(app).patch('/v1/artist-page/song').set(headers(user))
+      .send({ ...song, title: 'Sunup', city: 'Ibadan', genre: 'indie soul' });
+    await edit('artist-austin-indie').expect(404);
+    await edit(artist).expect(200);
+    const matches = () => get('previews?city=ibadan&genre=indie%20soul');
+    expect((await matches()).body.items).toMatchObject([{ title: 'Sunup', ...song }]);
+    const remove = (confirmation: string) => request(app).delete('/v1/artist-page/song').set(headers(artist)).send({ ...song, confirmation });
+    await remove('Delete song').expect(400);
+    await remove('delete song').expect(200);
+    expect((await matches()).body.items).toEqual([]);
+    await purchase('playback/sessions', { ...song, kind: 'preview' }).expect(404);
+    await purchase('playback/sessions', song).expect(200);
+    await purchase('drops/' + releaseId + '/buy', { trackId: track.id }, seller).expect(400);
+    expect(await db.track.count({ where: { releaseId, removedAt: null } })).toBe(2);
+  });
+  it('follows and unfollows from the public artist page', async () => {
+    const target = 'artist-tokyo-jazz';
+    await purchase('feed/follow/' + target).expect(201);
+    expect((await get('artist-pages/' + target)).body.following).toBe(true);
+    await request(app).delete('/v1/feed/follow/' + target).set(headers()).expect(200);
+    expect((await get('artist-pages/' + target)).body.following).toBe(false);
   });
 });

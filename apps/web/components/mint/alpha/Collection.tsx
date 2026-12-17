@@ -1,7 +1,7 @@
 'use client';
 
 import { useSearchParams } from 'next/navigation';
-import { replacePageOption } from './client';
+import { api, price, replacePageOption, type Checkout } from './client';
 import { useRef, useState } from 'react';
 import { CoverArt } from '../player/CoverArt';
 import { ReleaseExtras } from './ReleaseExtras';
@@ -12,6 +12,7 @@ import type { Player, QueueTrack } from './Player';
 export type OwnedEdition = EditionDto & {
   title: string;
   perks: string[];
+  hidden: boolean;
   first100: boolean;
   priceCents: number;
   tier: EditionTier;
@@ -36,14 +37,17 @@ export function tracksFor(item: Recording): QueueTrack[] {
   return [{ ...base, title: item.title, trackId: item.trackId, kind: item.type === 'preview' ? 'preview' : 'full' }];
 }
 
-export function Collection({ items: all, player, inspect, remove, liked, setLiked }: {
+export function Collection({ items: all, player, inspect, remove, liked, setLiked, checkout, refresh }: {
+  checkout: Checkout; refresh: () => void;
   liked: boolean; setLiked: (value: boolean) => void;
   items: Collectible[];
   player: Player;
   inspect: (edition: OwnedEdition) => void;
   remove: (preview: LikedSong) => void;
 }) {
-  const items = all.filter(item => ('savedAt' in item) === liked);
+  const [hidden, setHidden] = useState(false);
+  const [message, setMessage] = useState('');
+  const items = all.filter(item => hidden ? item.hidden : !item.hidden && ('savedAt' in item) === liked);
   const params = useSearchParams();
   const layout = layouts.find(value => value === params.get('layout')) ?? 'Grid';
   const [album, setAlbum] = useState<Recording>();
@@ -66,20 +70,25 @@ export function Collection({ items: all, player, inspect, remove, liked, setLike
     </div>
     <div className="collection-tools">
       <div className="collection-layout" role="group" aria-label="Collection section">
-        <button aria-pressed={!liked} onClick={() => setLiked(false)}>Owned</button>
-        <button aria-pressed={liked} onClick={() => setLiked(true)}>Liked</button>
+        <button aria-pressed={!hidden && !liked} onClick={() => { setHidden(false); setLiked(false); }}>Owned</button>
+        <button aria-pressed={!hidden && liked} onClick={() => { setHidden(false); setLiked(true); }}>Liked</button>
+        <button aria-pressed={hidden} onClick={() => setHidden(true)}>Hidden</button>
       </div>
-      <small>{items.length} {liked ? (items.length === 1 ? 'liked song' : 'liked songs') : (items.length === 1 ? 'collectible' : 'collectibles')}</small>
+      <small>{items.length} {hidden ? 'hidden' : liked ? (items.length === 1 ? 'liked song' : 'liked songs') : (items.length === 1 ? 'collectible' : 'collectibles')}</small>
       {queue.length > 0 && <button onClick={() => player.playQueue(queue, 0)}>▶ Play all</button>}
       {layout === 'Gallery' && items.length > 1 && <>
         <button aria-label="Previous artwork" onClick={() => scroll(-1)}>←</button>
         <button aria-label="Next artwork" onClick={() => scroll(1)}>→</button>
       </>}
     </div>
-    {!items.length && <p>{liked ? 'Like a song in Mint Player to find it here.' : 'Your music and limited editions will appear here.'}</p>}
+    {message && <p role="status">{message}</p>}
+    {!items.length && <p>{hidden ? 'No hidden items.' : liked ? 'Like a song in Mint Player to find it here.' : 'Your music and limited editions will appear here.'}</p>}
     <div className={'collection-shelf shelf-' + layout} key={layout + liked} ref={shelf}>
       {items.map(item => {
         const edition = 'seriesId' in item;
+        const target = edition ? { kind: 'edition', itemId: item.id } : 'savedAt' in item ?
+          { kind: 'like', itemId: item.releaseId, trackId: item.trackId ?? undefined } :
+          { kind: item.giftId ? 'gift' : 'purchase', itemId: item.giftId ?? item.purchaseId };
         const hasTracks = !edition && !!item.tracks?.length;
         const kind = edition ? 'Item' : item.type === 'preview' ? 'Liked · 20s preview' : item.type === 'ep' ? 'EP' : hasTracks ? 'Album' : 'Song';
         const added = edition ? item.acquiredAt : 'savedAt' in item ? item.savedAt : item.purchasedAt;
@@ -109,6 +118,19 @@ export function Collection({ items: all, player, inspect, remove, liked, setLike
             </span>
           </button>
           <details><summary>Details</summary>
+            <button onClick={async () => {
+              try {
+                await api('collection/item', { ...target, hidden: !item.hidden }, { method: 'PUT' });
+                setMessage(item.hidden ? 'Restored to collection.' : 'Moved to Hidden.');
+                refresh();
+              } catch (error) { setMessage((error as Error).message); }
+            }}>{item.hidden ? 'Unhide' : 'Hide'}</button>
+            {!edition && !('savedAt' in item) && <button className="remove-song" onClick={() => {
+              const refund = item.amountCents ?? 0;
+              checkout({ path: 'collection/item', method: 'DELETE', cents: -refund, body: { ...target, expectedCents: refund },
+                title: 'Remove ' + title + '?', details: 'You will lose full playback and downloads for this ' +
+                  (hasTracks ? 'release.' : 'song.') + (refund ? ' Your wallet will be credited the original purchase price.' : ' No payment was made.') });
+            }}>Remove{item.amountCents ? ' · Refund ' + price(item.amountCents) : ''}</button>}
             {added && <p>Date added · <time dateTime={added}>{new Date(added).toLocaleDateString(undefined, { dateStyle: 'medium' })}</time></p>}
             {edition ? <p>Limited edition #{item.serialNumber} / {item.supply}</p> : <>
               {item.gifted && <p>Gifted to you</p>}

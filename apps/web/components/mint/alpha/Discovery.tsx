@@ -1,7 +1,7 @@
 'use client';
 
 import { useRef, useState } from 'react';
-import { SONG_PRICE_CENTS, type PreviewItem, type SceneSummary } from '@mintmusic/shared';
+import { SONG_PRICE_CENTS, type PreviewItem } from '@mintmusic/shared';
 import { api, type Collect, price, songKey, useData, usePages } from './client';
 import { wrap, type Player, type QueueTrack } from './Player';
 import { ReleaseExtras } from './ReleaseExtras';
@@ -13,23 +13,20 @@ export function MintPlayer({ player, collect, owned, revision, license, visible,
   library: QueueTrack[] | null;
   license: (releaseId: string) => void; player: Player; collect: Collect; owned: Set<string>; revision: number; visible: boolean;
 }) {
-  const [scene, setScene] = useState('');
+  const [city, setCity] = useState('');
   const [mood, setMood] = useState('');
   const [fresh, setFresh] = useState('');
   const [genre, setGenre] = useState('');
   const [notice, setNotice] = useState('');
   const [settings, setSettings] = useState(false);
   const panel = useRef<HTMLDialogElement>(null);
-  const scenes = usePages<SceneSummary>('scenes', 0);
-  const params = new URLSearchParams();
-  if (scene) params.set('sceneSlug', scene);
-  if (mood) params.set('mood', mood);
-  if (genre) params.set('genre', genre);
-  if (fresh) params.set('freshnessTier', fresh);
-  const previews = usePages<PreviewItem>('previews?' + params, revision);
-  const items = previews.data?.items ?? [];
+  const previews = usePages<PreviewItem>('previews', revision);
+  const all = previews.data?.items ?? [];
+  const items = all.filter(song => (!city || song.city?.toLowerCase() === city.toLowerCase()) &&
+    (!genre || song.genre.includes(genre)) && (!mood || song.mood.includes(mood)) && (!fresh || song.freshness === fresh));
+  const cities = [...new Map(all.flatMap(song => song.city ? [[song.city.toLowerCase(), song.city] as const] : [])).values()].sort();
   const available = new Set(owned);
-  for (const row of items) if (row.fullAccess === 'owned') available.add(songKey(row));
+  for (const row of all) if (row.fullAccess === 'owned') available.add(songKey(row));
   const kindFor = (row: { releaseId: string; trackId?: string | null }) =>
     available.has(songKey(row)) ? 'full' as const : 'preview' as const;
   const { selection, radio, position, queue } = player;
@@ -87,9 +84,8 @@ export function MintPlayer({ player, collect, owned, revision, license, visible,
     return items[wrap(index + offset, items.length)];
   }
   const filters = [
-    ['Genre', genre, setGenre, Array.from(new Set(scenes.data?.items.map(row => row.genre))).sort().map(value =>
-      [value, genreName(value)])],
-    ['Scene', scene, setScene, scenes.data?.items.filter(row => row.genre === genre).map(row => [row.slug, row.city]) ?? []],
+    ['Genre', genre, setGenre, [...new Set(all.flatMap(row => row.genre))].sort().map(value => [value, genreName(value)])],
+    ['City', city, setCity, cities.map(value => [value, value])],
     ['Mood', mood, setMood, [['chill','Chill'],['energetic','Energetic']]],
     ['Freshness', fresh, setFresh, [['new_release','New releases'],['rising','Rising'],['established','Established']]],
   ] as const;
@@ -100,7 +96,7 @@ export function MintPlayer({ player, collect, owned, revision, license, visible,
   return <>
     {visible && <>
       {!selection && !shelf && (previews.error ? <button onClick={previews.retry}>Mint Player unavailable · Retry</button> :
-        !previews.data ? <p>Loading previews…</p> : !song ? <p>No previews match. Try another genre or scene in Filters.</p> : null)}
+        !previews.data ? <p>Loading previews…</p> : !song ? <p>No previews match. Try another genre or city in Filters.</p> : null)}
       {label && <RecordCarousel at={at} position={shelf ? shelfIndex : external ? position : index} playing={player.playing}
         mode={selection?.kind ?? 'idle'} move={move} toggle={toggle} />}
     </>}
@@ -126,17 +122,14 @@ export function MintPlayer({ player, collect, owned, revision, license, visible,
       {settings ? <>
         <fieldset id="discovery-filters" className="alpha-filters">
           {filters.map(([name, value, set, options]) => <label key={name}>{name}
-            <select aria-label={name} value={value} disabled={name === 'Scene' && !genre} onChange={event => {
-              if (name === 'Genre') setScene('');
-              change(set, event.target.value);
-            }}>
-              <option value="">{name === 'Scene' ? 'All scenes' : 'All'}</option>
+            <select aria-label={name} value={value} onChange={event => change(set, event.target.value)}>
+              <option value="">All</option>
               {options.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
             </select>
           </label>)}
         </fieldset>
         <div className="alpha-row"><button onClick={() => {
-          change(setGenre, ''); setScene(''); setFresh(''); setMood('');
+          change(setGenre, ''); setCity(''); setFresh(''); setMood('');
         }}>Clear filters</button><button className="primary" onClick={() => panel.current?.close()}>Done</button></div>
       </> : song && <>
         <p>{song.artist} {song.verified && <span className="alpha-badge">✓ Human verified</span>}</p>
