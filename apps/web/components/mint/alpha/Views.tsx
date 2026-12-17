@@ -93,8 +93,8 @@ function Resale({ row, checkout }: { row: ListingDto; checkout: Checkout }) {
       details: '85% to seller · 10% artist royalty · 5% platform fee.' })}>Buy · {price(row.priceCents)}</button></div>;
 }
 
-export function Account({ context, reload, checkout, revision, wallet, plans }: Commerce & {
-  context: AlphaContext & { fixture: boolean }; reload: () => void; wallet?: WalletDto; plans: () => void;
+export function Account({ children, context, reload, checkout, revision, wallet, plans }: Commerce & {
+  children: React.ReactNode; context: AlphaContext & { fixture: boolean }; reload: () => void; wallet?: WalletDto; plans: () => void;
 }) {
   const history = useData<Page<WalletTransactionDto>>('wallet/transactions', revision);
   const pass = useData<SupporterStatusResponse>('supporter/me', revision);
@@ -126,15 +126,14 @@ export function Account({ context, reload, checkout, revision, wallet, plans }: 
         catch (error) { setNotice((error as Error).message); }
       }}><label>Your feedback<textarea name="message" required maxLength={2000} /></label><p>Includes the route and cohort. Please omit personal information.</p><button>Send feedback</button></form>
       <p role="status">{notice}</p>
-      {context.sandbox && !context.fixture && context.allowedRoles.filter(role => role !== 'artist' && role !== context.activeRole).map(role => <button key={role} onClick={async () => {
-        try { await api('alpha/role', { role }); reload(); } catch (error) { setNotice((error as Error).message); }
-      }}>Switch to {role}</button>)}
-      <button onClick={async () => {
-        if (!context.fixture) return signOut();
-        try { await api('alpha/demo-account', { account: 'logout' }); reload(); }
-        catch (error) { setNotice((error as Error).message); }
-      }}>Sign out</button>
-    </article></div></>;
+    </article></div>
+    {children}
+    <button type="button" className="account-sign-out" onClick={async () => {
+      if (!context.fixture) return signOut();
+      try { await api('alpha/demo-account', { account: 'logout' }); reload(); }
+      catch (error) { setNotice((error as Error).message); }
+    }}>Sign out</button>
+  </>;
 }
 
 export function Artist({ fixture, revision, pro, plans }: { fixture: boolean; revision: number; pro: boolean; plans: () => void }) {

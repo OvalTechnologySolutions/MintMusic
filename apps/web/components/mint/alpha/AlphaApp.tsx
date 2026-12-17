@@ -191,9 +191,10 @@ function Workspace({ context, reload, plans }: { context: Context; plans: () => 
           setTourOpen(true);
           window.scrollTo(0, 0);
         }}>Replay walkthrough</button>}
-        <Account {...{ context, reload, checkout, revision, plans }} wallet={wallet.data} />
-        {profile.error && <button onClick={profile.retry}>Account unavailable · Retry</button>}
-        {profile.data && <ArtistAccess user={profile.data.user} refresh={profile.retry} />}
+        <Account {...{ context, reload, checkout, revision, plans }} wallet={wallet.data}>
+          {profile.error && <button onClick={profile.retry}>Account unavailable · Retry</button>}
+          {profile.data && <ArtistAccess user={profile.data.user} refresh={profile.retry} />}
+        </Account>
       </>}
     </main>
     {player.player}
