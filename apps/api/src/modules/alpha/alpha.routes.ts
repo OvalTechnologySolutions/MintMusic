@@ -70,7 +70,7 @@ async function activate(tx: Tx, userId: string, selected: z.output<typeof plan>)
     await activate(tx, userId, 'supporter');
     return;
   }
-  if (selected === 'supporter' && !access.collector) throw new ForbiddenError('Join Mint Creators to add collector access.');
+  if (selected === 'supporter' && !access.collector) throw new ForbiddenError('Join Mint Creator to add collector access.');
   if (selected === 'artist_pro') {
     if (!access.artist) throw new ForbiddenError('An artist pass is required.');
     const artist = await tx.user.findUniqueOrThrow({ where: { id: userId } });
@@ -128,7 +128,7 @@ alphaRouter.post('/alpha/redeem', ...user, async (req, res) => {
     const tier = both ? 'creators' : artist ? 'artist_pro' : 'supporter';
     const selected = sponsoredCohorts.includes(invite.cohort) ? tier : input.plan;
     if (input.plan !== 'free' && input.plan !== tier) throw new ForbiddenError('Choose the plan matching your access code.');
-    if (selected === 'creators' && !both) throw new ForbiddenError('Use a Mint Creators code.');
+    if (selected === 'creators' && !both) throw new ForbiddenError('Use a Mint Creator code.');
     if (invite.reusable) {
       sandboxOnly();
 
@@ -193,7 +193,7 @@ alphaRouter.post('/alpha/feedback', ...member, async (req, res) => {
   res.status(201).json(feedback);
 });
 alphaRouter.post('/alpha/events', ...member, async (req, res) => {
-  const body = z.object({ events: z.array(z.object({ eventId: z.string().uuid(), name: z.enum(['hook_ready', 'hook_error', 'drop_view', 'scene_join']),
+  const body = z.object({ events: z.array(z.object({ eventId: z.string().uuid(), name: z.enum(['preview_ready', 'preview_error', 'drop_view', 'scene_join']),
     releaseId: id.optional(), elapsedMs: z.number().int().min(0).max(60000).optional() }).strict()).min(1).max(25) }).strict().parse(req.body);
   const result = await (await getPrisma()).alphaEvent.createMany({ data: body.events.map(event => ({ ...event, userId: actor(req) })), skipDuplicates: true });
   res.status(201).json({ accepted: result.count });

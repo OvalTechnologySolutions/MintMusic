@@ -1,16 +1,18 @@
+import { MerchIcon } from './Merch';
 import { SendGift } from './Gifts';
 import { useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { api, replacePageOption, useData, type Collect } from './client';
 import { ArtistIcon, PublicArtist, type ArtistInfo, type Drop } from './Discover';
 import { thumbnail } from './Profile';
-import { waitForMedia } from './ArtistTools';
+import { PREVIEW_MS } from '@mintmusic/shared';
 import type { Player } from './Player';
 
-type Recording = { id: string; durationMs: number | null; hookStartMs: number | null; hookStatus: string };
+type Recording = { id: string; durationMs: number | null; previewStartMs: number };
 type Song = { id: string; title: string; mediaAsset: Recording | null };
-type Release = Song & { showOnPage: boolean; tracks: Song[]; hookTrackId: string | null };
-type Inventory = { releases: Release[]; posts: (Drop & { showOnPage: boolean })[] };
+type Release = Song & { showOnPage: boolean; tracks: Song[]; featuredTrackId: string | null };
+type Defaults = Pick<ArtistInfo, 'links' | 'photo' | 'bio'>;
+type Inventory = { defaults: Defaults | null; hasPublicProfile: boolean; releases: Release[]; posts: (Drop & { showOnPage: boolean })[] };
 
 export function ArtistEditor({ artistId, player, refresh, collect }: { collect: Collect; artistId: string; player: Player; refresh: () => void }) {
   const profile = useData<ArtistInfo>('artist-pages/' + encodeURIComponent(artistId));
@@ -23,7 +25,7 @@ export function ArtistEditor({ artistId, player, refresh, collect }: { collect: 
     setClipTitle(title);
     setBusy(true);
     try {
-      const { url } = await api<{ url: string }>('alpha/media/' + assetId + '/hook');
+      const { url } = await api<{ url: string }>('alpha/media/' + assetId + '/preview');
       if (!clip.current || !modal.current) return;
       player.stop();
       clip.current.src = url;
@@ -60,18 +62,19 @@ export function ArtistEditor({ artistId, player, refresh, collect }: { collect: 
       <button disabled={busy} onClick={() => replacePageOption('preview', preview ? null : 'artist')}>{preview ? 'Back to editor' : 'Collector preview'}</button>
     </div>
     {preview && <PublicArtist collect={collect} artistId={artistId} player={player} revision={0} />}
-    <dialog ref={modal} aria-label="Hook preview" onClose={() => clip.current?.pause()}>
-      <small>15-second hook</small><h2>{clipTitle}</h2>
+    <dialog ref={modal} aria-label="Song preview" onClose={() => clip.current?.pause()}>
+      <small>20-second preview</small><h2>{clipTitle}</h2>
       <audio controls ref={clip} style={{ maxWidth: '100%' }} />
       <div><button onClick={() => modal.current?.close()}>Close preview</button></div>
     </dialog>
     <div hidden={preview}>
       {message && <p className="page-update" role="status">{message}</p>}
-      {profile.error ? <button onClick={profile.retry}>Retry profile</button> : profile.data &&
-        <Identity initial={profile.data} busy={busy} publish={body => save(() => api('artist-page', body, { method: 'PUT' }), 'Public profile saved.')} />}
-      <h2>Music & hooks</h2>
+      {profile.error ? <button onClick={profile.retry}>Retry profile</button> : profile.data && inventory.data &&
+        <Identity initial={inventory.data.hasPublicProfile ? profile.data : { ...profile.data, ...inventory.data.defaults }}
+          defaults={inventory.data.defaults} busy={busy} publish={body => save(async () => { await api('artist-page', body, { method: 'PUT' }); profile.retry(); }, 'Public profile saved.')} />}
+      <h2>Music & previews</h2>
       <p>Choose what appears on your page. Hidden drops stay in Discover, the market and existing collections.
-        Each recording shares its 15-second hook across releases.</p>
+        Previews play the first 20 seconds unless you choose another start time. Changes apply to every release of this recording.</p>
       {inventory.error ? <button onClick={inventory.retry}>Retry drops</button> : !inventory.data ? <p>Loading drops…</p> :
         <fieldset disabled={busy} className="page-inventory">
           <legend className="sr-only">Published drops</legend>
@@ -82,27 +85,24 @@ export function ArtistEditor({ artistId, player, refresh, collect }: { collect: 
             <details open={opened.includes(release.id)} onToggle={event => {
               const open = event.currentTarget.open;
               setOpened(ids => open === ids.includes(release.id) ? ids : open ? [...ids, release.id] : ids.filter(id => id !== release.id));
-            }}><summary>Edit hooks · {release.tracks.length || 1}</summary>
+            }}><summary>Edit previews · {release.tracks.length || 1}</summary>
               {(release.tracks.length ? release.tracks : [release]).map(song => {
                 const asset = song.mediaAsset;
                 const gift = release.tracks.length && asset ? <SendGift releaseId={release.id} trackId={song.id} title={song.title} /> : null;
-                if (!asset?.durationMs || asset.durationMs < 15000) return <div key={song.id}><p>{song.title} · Requires at least 15 seconds of audio.</p>{gift}</div>;
+                if (!asset?.durationMs || asset.durationMs < PREVIEW_MS) return <div key={song.id}><p>{song.title} · Requires at least 20 seconds of audio.</p>{gift}</div>;
                 return <form key={song.id} className="page-row" onSubmit={event => {
                   event.preventDefault();
                   const startMs = Math.round(Number(new FormData(event.currentTarget).get('start')) * 1000);
-                  save(async () => {
-                    await api('alpha/media/' + asset.id + '/hook', { startMs, endMs: startMs + 15000 }, { method: 'PUT' });
-                    await waitForMedia(asset.id, 'hookStatus');
-                  }, 'Hook saved for ' + song.title + '.');
+                  save(() => api('alpha/media/' + asset.id + '/preview', { startMs }, { method: 'PUT' }), 'Preview saved for ' + song.title + '.');
                 }}>
                   <label>{song.title} · Start in seconds
-                    <input name="start" type="number" required min={0} step="0.001" max={(asset.durationMs - 15000) / 1000}
-                      defaultValue={(asset.hookStartMs ?? 0) / 1000} /></label>
-                  <button>Save hook</button>
-                  {asset.hookStatus === 'ready' && <button type="button" onClick={() => listen(asset.id, song.title)}>Listen to hook</button>}
-                  {!!release.tracks.length && (song.id === release.hookTrackId ? <small>Mint Player hook</small> :
-                    <button type="button" disabled={asset.hookStatus !== 'ready'}
-                      onClick={() => change({ releaseId: release.id, trackId: song.id })}>Use in Mint Player</button>)}
+                    <input name="start" type="number" required min={0} step="0.001" max={(asset.durationMs - PREVIEW_MS) / 1000}
+                      defaultValue={asset.previewStartMs / 1000} /></label>
+                  <button>Save preview</button>
+                  <button type="button" onClick={() => listen(asset.id, song.title)}>Listen to preview</button>
+                  {!!release.tracks.length && (song.id === release.featuredTrackId ? <small>Featured first</small> :
+                    <button type="button"
+                      onClick={() => change({ releaseId: release.id, trackId: song.id })}>Feature first</button>)}
                   {gift}
                 </form>;
               })}
@@ -111,7 +111,7 @@ export function ArtistEditor({ artistId, player, refresh, collect }: { collect: 
           <h2>Merch & physical</h2>
           {!inventory.data.posts.length && <p>Announce a drop in Merch & physical to show it here.</p>}
           {inventory.data.posts.map(post => <article className="page-row" key={post.id}>
-            <a href={post.mediaUrl} target="_blank" rel="noopener noreferrer">{post.body.replace('Physical drop · ', '')} ↗</a>
+            <a href={post.mediaUrl} target="_blank" rel="noopener noreferrer"><MerchIcon body={post.body} />{post.body.replace('Physical drop · ', '')} ↗</a>
             {visibility(post, { postId: post.id })}
           </article>)}
         </fieldset>}
@@ -119,7 +119,8 @@ export function ArtistEditor({ artistId, player, refresh, collect }: { collect: 
   </>;
 }
 
-function Identity({ initial, busy, publish }: { initial: ArtistInfo; busy: boolean; publish: (body: object) => void }) {
+function Identity({ initial, defaults, busy, publish }: { defaults: Defaults | null; initial: ArtistInfo; busy: boolean; publish: (body: object) => void }) {
+  const [bio, setBio] = useState(initial.bio);
   const [photo, setPhoto] = useState(initial.photo);
   const [processing, setProcessing] = useState(false);
   const [error, setError] = useState('');
@@ -130,6 +131,12 @@ function Identity({ initial, busy, publish }: { initial: ArtistInfo; busy: boole
     publish({ name: form.get('name'), bio: form.get('bio'), photo, links: links.map(url => url.trim()).filter(Boolean) });
   }}><fieldset disabled={busy || processing} className="page-identity">
     <legend>Public profile</legend>
+    <p>Review your details before publishing. Changes here won’t edit My profile.</p>
+    {defaults && <button type="button" onClick={() => {
+      setPhoto(defaults.photo);
+      setBio(defaults.bio);
+      setLinks(defaults.links.length ? defaults.links : ['']);
+    }}>Use My profile details</button>}
     <div className="page-row"><ArtistIcon name={initial.name} photo={photo} />
       <label>Artist photo<input type="file" accept="image/jpeg,image/png,image/webp" onChange={async event => {
         const file = event.target.files?.[0];
@@ -145,7 +152,7 @@ function Identity({ initial, busy, publish }: { initial: ArtistInfo; busy: boole
     </div>
     {error && <p role="alert">{error}</p>}
     <label>Artist name<input name="name" defaultValue={initial.name} maxLength={80} required /></label>
-    <label>Bio<textarea name="bio" rows={3} maxLength={1000} defaultValue={initial.bio} /></label>
+    <label>Bio<textarea name="bio" rows={3} maxLength={1000} value={bio} onChange={event => setBio(event.target.value)} /></label>
     <strong>Social & music links</strong>
     <p>Link your Instagram, TikTok, Spotify, Apple Music, SoundCloud or other profiles.</p>
     {links.map((link, index) => <div className="page-row" key={index}>

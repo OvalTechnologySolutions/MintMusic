@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useImperativeHandle, useRef, useState, type Ref } from 'react';
 import Image from 'next/image';
 import type { SceneSummary, SupporterStatusResponse, User } from '@mintmusic/shared';
 import { api, useData, usePages } from './client';
@@ -31,25 +31,32 @@ function Portrait({ photo }: { photo?: string | null }) {
     </svg>;
 }
 
-export function ProfileButton({ user, revision }: { user?: User; revision: number }) {
+export function ProfileButton({ user, revision, setup, onSaved }: { setup: Ref<() => void>; onSaved: () => void; user?: User; revision: number }) {
   const resource = useData<{ profile: Profile | null }>('alpha/listener');
   const dialog = useRef<HTMLDialogElement>(null);
   const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState(false);
+  function show(edit: boolean) {
+    setEditing(edit);
+    setOpen(true);
+    dialog.current?.showModal();
+  }
+  useImperativeHandle(setup, () => () => show(true), []);
   return <>
     <button className="mint-avatar" aria-label="My profile" aria-haspopup="dialog"
-      onClick={() => { setOpen(true); dialog.current?.showModal(); }}>
+      onClick={() => show(false)}>
       <Portrait photo={resource.data?.profile?.photo} />
     </button>
     <dialog className="mint-profile" ref={dialog} aria-label="My profile" onClose={() => setOpen(false)}>
       <div className="collection-heading"><h2>My profile</h2><button aria-label="Close profile" onClick={() => dialog.current?.close()}>✕</button></div>
       {open && (resource.error ? <button onClick={resource.retry}>Retry profile</button> : !resource.data ? <p>Loading profile…</p> :
-        <ProfileContent initial={resource.data.profile ?? empty} name={user?.id === 'alpha-buyer' ? 'Demo collector' : user?.id === 'artist-lagos-alte' ? 'Indigo Garden' : user?.name ?? ''} revision={revision} saved={resource.retry} />)}
+        <ProfileContent startEditing={editing} initial={resource.data.profile ?? empty} name={user?.id === 'alpha-buyer' ? 'Demo collector' : user?.id === 'artist-lagos-alte' ? 'Indigo Garden' : user?.name ?? ''} revision={revision} saved={() => { setEditing(false); resource.retry(); onSaved(); }} />)}
     </dialog>
   </>;
 }
 
-function ProfileContent({ initial, name, revision, saved }: { initial: Profile; name: string; revision: number; saved: () => void }) {
-  const [editing, setEditing] = useState(false);
+function ProfileContent({ initial, name, revision, saved, startEditing }: { startEditing: boolean; initial: Profile; name: string; revision: number; saved: () => void }) {
+  const [editing, setEditing] = useState(startEditing);
   const [draft, setDraft] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');

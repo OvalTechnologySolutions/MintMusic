@@ -61,7 +61,7 @@ export function useData<Result>(path: string | null, revision: string | number =
   return { ...(state?.key === key ? state : {}), retry: () => setRetry(value => value + 1) };
 }
 
-export type Order = { title: string; path: string; cents: number; body: object; details: string; method?: 'DELETE' | 'POST' };
+export type Order = { title: string; path: string; cents: number; body: object; details: string; method?: 'DELETE' | 'POST' | 'PUT' };
 export type Checkout = (order: Order) => void;
 export const price = (cents: number) => '$' + (cents / 100).toFixed(2);
 

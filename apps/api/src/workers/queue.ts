@@ -7,7 +7,6 @@ export type JobName =
   | 'drm-package'
   | 'taste-sync'
   | 'radio-rotate'
-  | 'hook-extract'
   | 'supporter-settle'
   | 'supporter-renew'
   | 'transcode';

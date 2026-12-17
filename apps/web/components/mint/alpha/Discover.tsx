@@ -1,3 +1,4 @@
+import { MerchIcon } from './Merch';
 import Image from 'next/image';
 import { useState } from 'react';
 import { CoverArt } from '../player/CoverArt';
@@ -81,7 +82,7 @@ export function PublicArtist({ artistId, player, revision, collect }: { collect:
     <SongRows collect={collect} results={searchCatalog(music.data.items, '')} player={player} />
     {!!artist.posts.length && <><h2>Merch & physical</h2>
       {artist.posts.map(post => <a key={post.id} className="artist-shop" href={post.mediaUrl} target="_blank" rel="noopener noreferrer">
-        {post.body.replace('Physical drop · ', '')} ↗</a>)}</>}
+        <MerchIcon body={post.body} />{post.body.replace('Physical drop · ', '')} ↗</a>)}</>}
   </>;
 }
 
@@ -101,7 +102,7 @@ function SongRows({ results, player, collect }: { collect: Collect; results: Ret
           <span><strong>{title.replace(artist + ' — ', '')}</strong>{artist}
             <span>{[trackId && release.title, ...genres.map(genreName), city].filter(Boolean).join(' · ')}</span>
           </span>
-          <small>{kind === 'full' ? '▶ Play' : kind === 'hook' ? '▶ 15s' :
+          <small>{kind === 'full' ? '▶ Play' : kind === 'preview' ? '▶ 20s' :
             release.priceCents === 0 ? 'Collect free' : release.priceCents !== 25 ? 'Unavailable' : <span className="price-lock"><svg aria-label="Buy" width="15" height="16" viewBox="0 0 20 22" fill="none" stroke="currentColor" strokeWidth="2">
             <rect x="3" y="9" width="14" height="11" rx="3"/><path d="M6 9V6a4 4 0 0 1 8 0v3"/></svg>{price(release.priceCents)}</span>}</small>
         </button>;

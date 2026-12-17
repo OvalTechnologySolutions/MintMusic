@@ -69,7 +69,7 @@ export function Paywall({ context, refresh, cancel }: {
       </label>}
       {error && <p role="alert">{error}</p>}
       {!access.both && <button className="primary" disabled={busy}>{busy ? 'Checking access…' : context.member ?
-        'Join Creators Pass · ' + price(access.upgradeCents) : 'Continue with ' + mintPlans[selected].name}</button>}
+        'Join Mint Creator · ' + price(access.upgradeCents) : 'Continue with ' + mintPlans[selected].name}</button>}
       <p className="plan-note">{context.member && !access.both ?
         'Your ' + price(access.current?.cents ?? 0) + ' credit applies to the ' + price(mintPlans.creators.cents) + ' monthly price.' :
         'Alpha passes are sponsored and do not renew automatically.'}</p>

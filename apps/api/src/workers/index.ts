@@ -65,7 +65,6 @@ async function main() {
         case 'supporter-settle':
           await processDuePeriods(await getPrisma());
           break;
-        case 'hook-extract':
         case 'transcode':
           await processMedia(job.data);
           break;

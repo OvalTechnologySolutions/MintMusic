@@ -35,7 +35,7 @@ export interface ApiCapabilitiesResponse {
   version: string;
   mode?: 'sandbox' | 'live';
   providers?: Record<string, boolean>;
-  features: Record<FeatureFlag, 'planned' | 'beta' | 'live'> & Partial<Record<'hooks' | 'scenes' | 'verification' | 'epk' | 'wallet' | 'sync' | 'drops' | 'market' | 'supporter' | 'alpha', 'planned' | 'beta' | 'live'>>;
+  features: Record<FeatureFlag, 'planned' | 'beta' | 'live'> & Partial<Record<'previews' | 'scenes' | 'verification' | 'epk' | 'wallet' | 'sync' | 'drops' | 'market' | 'supporter' | 'alpha', 'planned' | 'beta' | 'live'>>;
 }
 
 export interface Page<T> { items: T[]; nextCursor?: string }

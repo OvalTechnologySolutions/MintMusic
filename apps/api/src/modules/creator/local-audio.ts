@@ -7,7 +7,7 @@ import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
 import type { RequestHandler } from 'express';
 import { z } from 'zod';
-import { localAudioLimit } from '@mintmusic/shared';
+import { PREVIEW_MS, localAudioLimit } from '@mintmusic/shared';
 import { env } from '../../config/env.js';
 import { AppError, NotFoundError } from '../../lib/errors.js';
 import { getPrisma } from '../../lib/prisma.js';
@@ -40,10 +40,9 @@ export const uploadLocalAudio: RequestHandler = async (req, res) => {
       const { stdout } = await run('ffprobe', [...input, '-show_entries', 'format=duration', '-of', 'json', source], options);
       durationMs = Math.round(Number(JSON.parse(stdout).format.duration) * 1000);
       if (!Number.isSafeInteger(durationMs) || durationMs <= 0 || durationMs > 86400000) throw new AppError('Invalid recording duration.', 422);
-      if (startMs !== undefined && startMs + 15000 > durationMs) throw new AppError('Choose a hook with at least 15 seconds remaining.', 422);
+      if (startMs !== undefined && startMs + PREVIEW_MS > durationMs) throw new AppError('Choose a preview with at least 20 seconds remaining.', 422);
       const output = ['-map', '0:a:0', '-map_metadata', '-1', '-c:a', 'libmp3lame', '-b:a', '192k'];
       const args = ['-nostdin', ...input, '-i', source, ...output, full];
-      if (startMs !== undefined) args.push(...output, '-ss', String(startMs / 1000), '-t', '15', join(directory, 'hook.mp3'));
       await run('ffmpeg', args, options);
     } catch (error) {
       if (error instanceof AppError) throw error;
@@ -54,8 +53,7 @@ export const uploadLocalAudio: RequestHandler = async (req, res) => {
       creatorId: actor(req), filename: key + '.mp3', mimeType: 'audio/mpeg', format: 'mp3',
       byteSize: BigInt((await stat(full)).size), durationMs, isDemo: true, processingStatus: 'ready',
       storageKey: 'local-audio/' + key + '/full.mp3',
-      ...(startMs === undefined ? {} : { hookStartMs: startMs, hookEndMs: startMs + 15000,
-        hookStatus: 'ready', hookStorageKey: 'local-audio/' + key + '/hook.mp3', hookRevision: 1 }),
+      previewStartMs: startMs ?? 0,
     }, select: { id: true } });
     res.status(201).json({ mediaAssetId: id });
   } catch (error) {

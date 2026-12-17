@@ -23,15 +23,15 @@ async function demand(db: Tx, creatorId: string, days: number) {
     GROUP BY GROUPING SETS ((play.country_code,play.city), (play.country_code))
     HAVING count(DISTINCT play.user_id) >= 5 AND (grouping(play.city) = 1 OR play.city IS NOT NULL)
     ORDER BY listeners DESC, play.country_code, play.city`;
-  const [hooks] = await db.$queryRaw<{ hookStarts: number; conversions: number }[]>`
-    SELECT count(DISTINCT hook.id)::integer AS "hookStarts", count(DISTINCT expanded.id)::integer AS conversions
-    FROM playback_sessions hook JOIN releases release ON release.id = hook.release_id
-    JOIN play_events started ON started.session_id = hook.id AND started.listened_ms > 0 AND NOT started.synthetic
-    LEFT JOIN playback_sessions expanded ON expanded.parent_hook_session_id = hook.id
-      AND expanded.created_at < hook.created_at + interval '60 seconds'
+  const [previews] = await db.$queryRaw<{ previewStarts: number; conversions: number }[]>`
+    SELECT count(DISTINCT preview.id)::integer AS "previewStarts", count(DISTINCT expanded.id)::integer AS conversions
+    FROM playback_sessions preview JOIN releases release ON release.id = preview.release_id
+    JOIN play_events started ON started.session_id = preview.id AND started.listened_ms > 0 AND NOT started.synthetic
+    LEFT JOIN playback_sessions expanded ON expanded.parent_hook_session_id = preview.id
+      AND expanded.created_at < preview.created_at + interval '60 seconds'
       AND EXISTS (SELECT 1 FROM play_events event WHERE event.session_id = expanded.id AND event.listened_ms > 0 AND NOT event.synthetic)
-    WHERE hook.kind = 'hook' AND hook.created_at >= ${start} AND release.creator_id = ${creatorId}`;
-  return { periodDays: days, cities: rows.filter(row => row.city), countries: rows.filter(row => !row.city).map(({ countryCode, listeners }) => ({ countryCode, listeners })), ...hooks };
+    WHERE preview.kind = 'hook' AND preview.created_at >= ${start} AND release.creator_id = ${creatorId}`;
+  return { periodDays: days, cities: rows.filter(row => row.city), countries: rows.filter(row => !row.city).map(({ countryCode, listeners }) => ({ countryCode, listeners })), ...previews };
 }
 
 epkRouter.get('/analytics/heatmap', ...creator, async (req, res) => {

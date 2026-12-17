@@ -4,7 +4,7 @@ export default function manifest(): MetadataRoute.Manifest {
   return {
     name: 'mintmusic — fresh pressings, every day.',
     short_name: 'mintmusic',
-    description: 'Explore local scenes, hear 15-second hooks and collect exclusive recordings.',
+    description: 'Explore local scenes, hear 20-second previews and collect exclusive recordings.',
     id: '/',
     start_url: '/',
     scope: '/',
@@ -33,9 +33,6 @@ export default function manifest(): MetadataRoute.Manifest {
         type: 'image/png',
         purpose: 'maskable',
       },
-      { src: '/brand/mintmusic-mark.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' },
-      { src: '/icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' },
-      { src: '/brand/mintmusic-maskable.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'maskable' },
     ],
   };
 }

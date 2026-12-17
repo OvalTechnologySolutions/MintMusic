@@ -3,7 +3,7 @@ export type AlphaPlan = 'free' | 'supporter' | 'artist_pro' | 'creators';
 export const mintPlans = {
   supporter: { name: 'Mint Collector', cents: 599 },
   artist_pro: { name: 'Mint Artist', cents: 1199 },
-  creators: { name: 'Mint Creators', cents: 1798 },
+  creators: { name: 'Mint Creator', cents: 1799 },
 } as const;
 
 export function mintAccess(roles: readonly AlphaRole[]) {
@@ -28,7 +28,7 @@ export interface RedeemInviteRequest { code: string; plan?: AlphaPlan }
 export interface AlphaInviteRequest { cohort: string; expiresAt: string; email?: string; allowedRoles?: AlphaRole[] }
 export interface AlphaInviteResponse { inviteId: string; expiresAt: string; token: string }
 export interface AlphaEventBatch {
-  events: { eventId: string; name: 'hook_ready' | 'hook_error' | 'drop_view' | 'scene_join'; releaseId?: string; elapsedMs?: number }[];
+  events: { eventId: string; name: 'preview_ready' | 'preview_error' | 'drop_view' | 'scene_join'; releaseId?: string; elapsedMs?: number }[];
 }
 export interface FeedbackRequest {
   category: 'bug' | 'feature' | 'usability' | 'other';
@@ -99,7 +99,7 @@ export interface DemandMetrics {
   periodDays: number;
   cities: { city: string; countryCode: string; listeners: number }[];
   countries: { countryCode: string; listeners: number }[];
-  hookStarts: number;
+  previewStarts: number;
   conversions: number;
 }
 export interface PublicEpkResponse {

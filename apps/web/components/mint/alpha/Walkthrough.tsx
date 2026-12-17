@@ -1,13 +1,13 @@
 import { useEffect } from 'react';
 
 const steps = {
-  'Mint Player': ['Welcome to mintmusic', 'Play a hook in Fresh Finds. Swipe to skip or tap the heart to save it. Your listening history is below the player.'],
+  'Mint Player': ['Welcome to mintmusic', 'Hear 20 seconds of each song in Fresh Finds. Swipe to skip or tap the heart to like a song.'],
   Discover: ['Find your sound', 'Try an artist, song, genre or city. Play a result to hear it in the same player.'],
-  Collection: ['Keep your favorites', 'Slide to Collection in Mint Player. Scroll below the player to explore owned music or open Liked for your saved hooks.'],
+  Collection: ['Keep your favorites', 'Liked songs play a 20-second preview. Confirm Collect to add the full release to your collection.'],
   Market: ['Explore limited editions', 'Open an edition to see its artwork, price and how many are left.'],
   'Artist Dashboard': ['Meet your Artist Dashboard', 'Review earnings and manage your press kit here.'],
-  'Artist page': ['Your public page', 'Preview your page as a collector. Add links, choose which drops to show and set your hooks.'],
-  'Drop music': ['Share a release', 'Choose a single, EP or album. Add your cover art and pick a 15-second preview for Discover.'],
+  'Artist page': ['Your public page', 'Preview your page as a collector. Add links, choose which drops to show and set your previews.'],
+  'Drop music': ['Share a release', 'Choose a single, EP or album. Add your cover art and pick a 20-second preview for Discover.'],
   'Merch & physical': ['Set up a merch drop', 'Link vinyl, CDs or merch to a published release and add a link to your shop.'],
   Account: ['Make it yours', 'Tap the avatar beside your balance to add a photo and favorite artists. Replay this tour anytime in Account.'],
 };
@@ -16,12 +16,14 @@ type Tab = keyof typeof steps;
 const listening: Tab[] = ['Mint Player', 'Collection', 'Discover', 'Market'];
 const creating: Tab[] = ['Artist Dashboard', 'Artist page', 'Drop music', 'Merch & physical'];
 
-export function Walkthrough({ tab, approved, collector, navigate, dismiss }: {
+export function Walkthrough({ tab, approved, collector, navigate, dismiss, setup }: {
+  setup: () => void;
   tab: Tab; approved: boolean; collector: boolean; navigate: (tab: Tab, artist: boolean) => void; dismiss: () => void;
 }) {
   const route: Tab[] = [...(collector ? listening : []), ...(approved ? creating : []), 'Account'];
   const index = route.indexOf(tab);
-  const [title, tip] = steps[tab];
+  const finishArtist = approved && tab === 'Account';
+  const [title, tip] = finishArtist ? ['Set up your profile', 'Add a photo, bio and links to My profile. Review them on your artist page before publishing.'] : steps[tab];
   function go(destination: Tab) {
     navigate(destination, !collector || creating.includes(destination));
     window.scrollTo(0, 0);
@@ -45,8 +47,9 @@ export function Walkthrough({ tab, approved, collector, navigate, dismiss }: {
       {index > 0 && <button onClick={() => go(route[index - 1])}>Back</button>}
       <button className="primary" onClick={() => {
         if (index + 1 < route.length) go(route[index + 1]);
+        else if (finishArtist) { dismiss(); navigate('Artist page', true); setup(); }
         else { dismiss(); go(route[0]); }
-      }}>{index + 1 === route.length ? 'Finish' : 'Next →'}</button>
+      }}>{finishArtist ? 'Set up My profile' : index + 1 === route.length ? 'Finish' : 'Next →'}</button>
     </div>
   </aside>;
 }

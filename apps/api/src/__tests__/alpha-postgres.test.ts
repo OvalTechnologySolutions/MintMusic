@@ -64,7 +64,7 @@ describe.runIf(Boolean(database))('isolated alpha database', () => {
     for (const user of [buyer, seller]) {
       const catalog = (await get('discover?limit=50', user)).body.items;
       const album = catalog.find((row: { releaseId: string }) => row.releaseId === 'lagos-alte-album');
-      expect(album.tracks[2]).toMatchObject({ title: 'Low Tide', kind: user === buyer ? 'full' : null });
+      expect(album.tracks[2]).toMatchObject({ title: 'Low Tide', kind: user === buyer ? 'full' : 'preview' });
     }
   });
 
@@ -72,29 +72,31 @@ describe.runIf(Boolean(database))('isolated alpha database', () => {
     const tracks = [2, 1].map(trackNumber => ({
       trackNumber, title: 'Song ' + trackNumber, mediaAssetId: 'audio-lagos-alte-' + trackNumber,
     }));
-    const data = { title: 'First pressing', type, tracks, hookTrackNumber: 2, priceCents: 0,
+    const data = { title: 'First pressing', type, tracks, featuredTrackNumber: 2, priceCents: 0,
       streamPolicy: 'public_full', coverUrl: 'https://example.org/cover.jpg' };
-    await purchase('catalog/releases', { ...data, hookTrackNumber: 3 }, artist).expect(400);
+    await purchase('catalog/releases', { ...data, featuredTrackNumber: 3 }, artist).expect(400);
     await purchase('catalog/releases', { ...data, tracks: [tracks[0], tracks[0]] }, artist).expect(400);
     const { body: { release } } = await purchase('catalog/releases', data, artist).expect(201);
     expect(release.tracks.map((track: { title: string }) => track.title)).toEqual(['Song 1', 'Song 2']);
-    expect(release.hookTrackId).toBe(release.tracks[1].id);
+    expect(release.featuredTrackId).toBe(release.tracks[1].id);
     const path = '/v1/catalog/releases/' + release.id;
     await request(app).put(path + '/rights').set(headers(artist)).send({
       attested: true, termsVersion: 'alpha-1', splits: [{ beneficiaryId: artist, shareBps: 10000 }],
     }).expect(200);
     await request(app).patch(path + '/publish').set(headers(artist)).send({}).expect(200);
-    const hooks = (await get('hooks')).body.items;
-    const hook = hooks.find((item: { releaseId: string }) => item.releaseId === release.id);
-    expect(hook).toMatchObject({ releaseType: type, releaseTitle: data.title, title: 'Song 2', coverUrl: data.coverUrl });
-    expect(hook.tracks).toHaveLength(2);
-    for (const track of hook.tracks) {
+    const previews = (await get('previews')).body.items;
+    const preview = previews.find((item: { releaseId: string }) => item.releaseId === release.id);
+    expect(preview).toMatchObject({ releaseType: type, releaseTitle: data.title, title: 'Song 2', coverUrl: data.coverUrl });
+    expect(preview.tracks).toHaveLength(2);
+    await purchase('playback/sessions', { releaseId: release.id, trackId: preview.tracks[0].id, kind: 'full' }).expect(403);
+    await request(app).put('/v1/collection/' + release.id + '/free').set(headers()).send({}).expect(200);
+    for (const track of preview.tracks) {
       await purchase('playback/sessions', { releaseId: release.id, trackId: track.id, kind: 'full' }).expect(200);
     }
   });
 
   it('downloads only purchased recordings and reports explicit gifts', async () => {
-    const album = (await get('collection')).body.items.find((item: { type: string }) => item.type === 'album');
+    const album = (await get('collection')).body.items.find((item: { releaseId: string }) => item.releaseId === 'lagos-alte-album');
     expect(album.gifted).toBe(false);
     const url = 'collection/' + album.releaseId + '/download?trackId=';
     const file = await get(url + album.tracks[1].id).expect(200);
@@ -108,7 +110,7 @@ describe.runIf(Boolean(database))('isolated alpha database', () => {
   });
 
   it('plays each owned album track in order and rejects unrelated track IDs', async () => {
-    const album = (await get('collection')).body.items.find((item: { type: string }) => item.type === 'album');
+    const album = (await get('collection')).body.items.find((item: { releaseId: string }) => item.releaseId === 'lagos-alte-album');
     expect(album.tracks.map((track: { trackNumber: number }) => track.trackNumber)).toEqual([1, 2, 3]);
     for (const track of album.tracks) {
       const result = await purchase('playback/sessions', { releaseId: album.releaseId, trackId: track.id }).expect(200);
@@ -138,18 +140,26 @@ describe.runIf(Boolean(database))('isolated alpha database', () => {
     await request(app).put(path).set(headers(artist)).type('text/plain').send('bad').expect(415);
   });
 
-  it('keeps hook saves private, repeatable and separate from purchases', async () => {
-    const path = '/v1/collection/hooks/lagos-alte-1';
+  it('keeps song likes private, repeatable and separate from purchases', async () => {
+    const path = '/v1/collection/likes/lagos-alte-1';
     await request(app).put(path).set(headers()).expect(200);
     await request(app).put(path).set(headers()).expect(200);
-    expect((await get('collection/hooks')).body.items).toEqual([
-      expect.objectContaining({ releaseId: 'lagos-alte-1', type: 'hook', priceCents: 0 }),
+    expect((await get('collection/likes')).body.items).toEqual([
+      expect.objectContaining({ releaseId: 'lagos-alte-1', type: 'preview', priceCents: 25 }),
     ]);
-    expect((await get('collection/hooks', seller)).body.items).toEqual([]);
+    expect((await get('collection/likes', seller)).body.items).toEqual([]);
     expect((await get('collection/check/lagos-alte-1')).body.owned).toBe(false);
     await request(app).delete(path).set(headers()).expect(200);
-    expect((await get('collection/hooks')).body.items).toEqual([]);
-    await request(app).put('/v1/collection/hooks/lagos-alte-drop').set(headers()).expect(404);
+    expect((await get('collection/likes')).body.items).toEqual([]);
+    await request(app).put('/v1/collection/likes/lagos-alte-drop').set(headers()).expect(200);
+    const album = 'lagos-alte-album';
+    const tracks = await db.track.findMany({ where: { releaseId: album }, take: 2 });
+    const like = '/v1/collection/likes/' + album + '?trackId=';
+    await request(app).put(like + 'invalid').set(headers()).expect(404);
+    for (const track of tracks) await request(app).put(like + track.id).set(headers()).expect(200);
+    expect((await get('collection/likes')).body.items).toHaveLength(3);
+    await request(app).delete(like + tracks[0].id).set(headers()).expect(200);
+    expect((await get('collection/likes')).body.items[0].trackId).toBe(tracks[1].id);
   });
   it('publishes physical announcements only for an approved artist’s own release', async () => {
     const post = { type: 'announcement', body: 'Physical drop · Dawn · Vinyl · $25.00',
@@ -244,30 +254,40 @@ describe.runIf(Boolean(database))('isolated alpha database', () => {
     await request(app).post('/v1/wallet/top-ups').set(headers()).send({ amountCents: 500 }).expect(400);
     await purchase('wallet/top-ups', { amountCents: 501 }).expect(400);
   }, 20000);
-  it('filters hooks, range-streams the exact segment, and rejects a substituted master', async () => {
-    const { body } = await request(app).get('/v1/hooks?sceneSlug=lagos-alte&mood=chill&limit=1').expect(200);
+  it('filters previews, range-streams the exact segment, and rejects a substituted master', async () => {
+    const { body } = await request(app).get('/v1/previews?sceneSlug=lagos-alte&mood=chill&limit=1').expect(200);
     expect(body.items).toHaveLength(1);
     expect(body.nextCursor).toBeTruthy();
-    const url = new URL(body.items[0].hookUrl);
+    expect(body.items[0].durationMs).toBe(20000);
+    const { demoWav } = await import('../lib/storage/demo.js');
+    const master = demoWav('audio-lagos-alte-0', 0, 60000);
+    const { body: session } = await purchase('playback/sessions', { releaseId: 'lagos-alte-0', kind: 'preview' }).expect(200);
+    const url = new URL(session.streamUrl);
     const path = url.pathname + url.search;
-    await request(app).get(path).set('Range', 'bytes=0-43').expect(206).expect('Content-Range', 'bytes 0-43/480044');
-    await request(app).get(path.replace('/hook?', '/full?')).expect(403);
-    await request(app).get(path).set('Range', 'bytes=480044-').expect(416);
-    await request(app).put('/v1/media/audio-lagos-alte-0/hook').set(headers(artist)).send({ startMs: 0, endMs: 10000 }).expect(400);
-    await request(app).put('/v1/media/audio-lagos-alte-0/hook').set(headers(artist)).send({ startMs: 0, endMs: 15000 }).expect(202);
-    expect((await get('media/audio-lagos-alte-0/status', artist)).body.hookStatus).toBe('ready');
+    await request(app).get(path).set('Range', 'bytes=0-43').expect(206).expect('Content-Range', 'bytes 0-43/640044');
+    const samples = async () => (await request(app).get(path).set('Range', 'bytes=44-1067').buffer(true).expect(206)).body;
+    expect(await samples()).toEqual(master.subarray(44, 1068));
+    await request(app).get('/v1/demo/media/audio-lagos-alte-0/full' + url.search).expect(403);
+    await request(app).get(path).set('Range', 'bytes=640044-').expect(416);
+    await request(app).put('/v1/media/audio-lagos-alte-0/preview').set(headers(artist)).send({ startMs: 40001 }).expect(400);
+    await request(app).put('/v1/media/audio-lagos-alte-0/preview').set(headers(artist)).send({ startMs: 40000 }).expect(200);
+    expect((await get('media/audio-lagos-alte-0/status', artist)).body.previewStartMs).toBe(40000);
+    expect(await samples()).toEqual(master.subarray(44 + 40000 * 32, 1068 + 40000 * 32));
   });
   it('records real progress once and only on an owned session', async () => {
     const releaseId = 'lagos-alte-0';
-    const hook = await purchase('playback/sessions', { releaseId, kind: 'hook' }).expect(200);
-    const full = await purchase('playback/sessions', { releaseId, kind: 'full', parentHookSessionId: hook.body.sessionId }).expect(200);
+    const preview = await purchase('playback/sessions', { releaseId, kind: 'preview' }).expect(200);
+    await purchase('playback/sessions', { releaseId, kind: 'full' }).expect(403);
+    await request(app).put('/v1/collection/' + releaseId + '/free').set(headers()).send({}).expect(404);
+    await purchase('drops/' + releaseId + '/buy').expect(201);
+    const full = await purchase('playback/sessions', { releaseId, kind: 'full', parentPreviewSessionId: preview.body.sessionId }).expect(200);
     const sessionId = full.body.sessionId;
     const payload = { sessionId, eventId: randomUUID(), cumulativeMs: 60000 };
     await purchase('collection/plays', payload, seller).expect(422);
     const progress = await purchase('collection/plays', payload).expect(201);
     expect(progress.body.acceptedMs).toBeLessThan(60000);
     expect((await purchase('collection/plays', payload).expect(200)).body.acceptedMs).toBe(0);
-    expect((await db.playbackSession.findUniqueOrThrow({ where: { id: sessionId } })).parentHookSessionId).toBe(hook.body.sessionId);
+    expect((await db.playbackSession.findUniqueOrThrow({ where: { id: sessionId } })).parentPreviewSessionId).toBe(preview.body.sessionId);
   });
   it('atomically unlocks one drop and credits precise royalties', async () => {
     const releaseId = 'lagos-alte-drop';
@@ -279,7 +299,7 @@ describe.runIf(Boolean(database))('isolated alpha database', () => {
     expect(entries.map(entry => entry.amountMicros)).toEqual([-250000n,37500n,212500n]);
     await purchase('collection/playback-token', { releaseId }).expect(200);
     await purchase('collection/playback-token', { releaseId }, seller).expect(403);
-    expect((await get('analytics/earnings', artist)).body.netMicros).toBe('2612500');
+    expect((await get('analytics/earnings', artist)).body.netMicros).toBe('2825000');
   });
   it('freezes the license and restricts receipt access', async () => {
     const { body } = await purchase('sync/licenses', { releaseId: 'lagos-alte-0', tier: 'creator', licenseeName: 'Alpha', projectName: 'Test',
@@ -333,6 +353,7 @@ describe.runIf(Boolean(database))('isolated alpha database', () => {
       expect(body.pool.poolMicros).toBe('4193000');
       const plays = index === 0 ? ['lagos-alte-1', 'austin-indie-0'] : index === 1 ? ['london-garage-1'] : [];
       for (const [position, releaseId] of plays.entries()) {
+        await purchase('drops/' + releaseId + '/buy', {}, userId).expect(201);
         const session = await purchase('playback/sessions', { releaseId, kind: 'full' }, userId).expect(200);
         await db.playEvent.create({ data: { userId, releaseId, sessionId: session.body.sessionId, source: 'discovery', eligibleMs: position === 0 ? 3000 : 1000, listenedMs: position === 0 ? 3000 : 1000 } });
       }
@@ -395,7 +416,13 @@ describe.runIf(Boolean(database))('isolated alpha database', () => {
     await get('artist-page', buyer).expect(403);
     await edit(buyer).send(profile).expect(403);
     await edit(artist).send({ ...profile, links: ['javascript:invalid'] }).expect(400);
+    const defaults = { bio: 'My personal bio', links: ['https://example.org/private'], photo: null };
+    await request(app).put('/v1/alpha/profile').set(headers(artist)).send({ ...defaults, genres: [], artists: [] }).expect(200);
+    expect((await get('artist-page', artist)).body).toMatchObject({ defaults, hasPublicProfile: false });
+    expect((await get('artist-pages/' + artist)).body).toMatchObject({ bio: '', links: [] });
     await edit(artist).send(profile).expect(200);
+    expect((await get('artist-page', artist)).body).toMatchObject({ defaults, hasPublicProfile: true });
+    expect((await get('alpha/profile', artist)).body.profile).toMatchObject(defaults);
     const releaseId = 'lagos-alte-album';
     const post = await db.post.create({ data: { creatorId: artist, releaseId, body: 'Physical drop · Vinyl', mediaUrl: 'https://example.org/shop' } });
     const view = () => get('artist-pages/' + artist);
@@ -406,11 +433,11 @@ describe.runIf(Boolean(database))('isolated alpha database', () => {
     await change({ releaseId, trackId: 'unknown' }).expect(404);
     await change({ releaseId, trackId }, other).expect(404);
     await change({ releaseId, trackId }).expect(200);
-    await get('media/audio-lagos-alte-1/hook', other).expect(404);
-    const clip = new URL((await get('media/audio-lagos-alte-1/hook', artist).expect(200)).body.url);
+    await get('media/audio-lagos-alte-1/preview', other).expect(404);
+    const clip = new URL((await get('media/audio-lagos-alte-1/preview', artist).expect(200)).body.url);
     await request(app).get(clip.pathname + clip.search).expect(200);
     const songs = async () => (await get('discover?artistId=' + artist, seller)).body.items;
-    expect((await songs()).find((row: { releaseId: string }) => row.releaseId === releaseId).tracks[1].kind).toBe('hook');
+    expect((await songs()).find((row: { releaseId: string }) => row.releaseId === releaseId).tracks[1].kind).toBe('preview');
     await change({ postId: post.id, showOnPage: false }, other).expect(404);
     await change({ postId: post.id, showOnPage: false }).expect(200);
     expect((await view()).body.posts).not.toContainEqual(expect.objectContaining({ id: post.id }));
@@ -437,24 +464,26 @@ describe.runIf(Boolean(database))('isolated alpha database', () => {
     await purchase('playback/sessions', { releaseId, trackId: track.id }, seller).expect(200);
     expect((await get('collection', seller)).body.items).toContainEqual(expect.objectContaining({ releaseId }));
   });
-  it('shows only the listener’s sessions with progress, newest first, once per session', async () => {
+  it('shows distinct full recordings only, newest play first', async () => {
     const history = async (user = buyer) => (await get('collection/history', user).expect(200)).body.items;
     const start = async (body: object) => (await purchase('playback/sessions', body).expect(200)).body.sessionId;
     const report = (sessionId: string, cumulativeMs: number) =>
       purchase('collection/plays', { sessionId, eventId: randomUUID(), cumulativeMs }).expect(201);
-    const hook = await start({ releaseId: 'lagos-alte-0', kind: 'hook' });
-    expect(await history()).not.toContainEqual(expect.objectContaining({ id: hook }));
-    await report(hook, 100);
-    await report(hook, 200);
+    const preview = await start({ releaseId: 'lagos-alte-0', kind: 'preview' });
+    expect(await history()).not.toContainEqual(expect.objectContaining({ id: preview }));
+    await report(preview, 100);
+    await report(preview, 200);
     const releaseId = 'lagos-alte-album';
     const track = await db.track.findFirstOrThrow({ where: { releaseId } });
     const full = await start({ releaseId, trackId: track.id });
     await report(full, 100);
+    const replay = await start({ releaseId, trackId: track.id });
+    await report(replay, 100);
     const rows = await history();
-    expect(rows[0]).toMatchObject({ id: full, trackId: track.id, title: track.title, kind: 'full' });
-    expect(rows[1]).toMatchObject({ id: hook, kind: 'hook' });
-    expect(rows.filter((row: { id: string }) => row.id === hook)).toHaveLength(1);
-    expect(await history(seller)).not.toContainEqual(expect.objectContaining({ id: hook }));
+    expect(rows[0]).toMatchObject({ id: replay, trackId: track.id, title: track.title, kind: 'full' });
+    expect(rows).not.toContainEqual(expect.objectContaining({ kind: 'preview' }));
+    expect(rows).not.toContainEqual(expect.objectContaining({ id: full }));
+    expect(await history(seller)).not.toContainEqual(expect.objectContaining({ id: preview }));
   });
   it('separates sponsored passes, checks upgrade prices and gives the combined code both views', async () => {
     await db.alphaRateLimit.deleteMany();
@@ -468,7 +497,7 @@ describe.runIf(Boolean(database))('isolated alpha database', () => {
     const artistOnly = await enroll('artist', ['artist','listener','buyer'], 'artist_pro');
     expect(artistOnly.allowedRoles).toEqual(['artist']);
     await get('collection', 'artist').expect(403);
-    await purchase('playback/sessions', { releaseId: 'lagos-alte-1', kind: 'hook' }, 'artist').expect(403);
+    await purchase('playback/sessions', { releaseId: 'lagos-alte-1', kind: 'preview' }, 'artist').expect(403);
     await purchase('alpha/role', { role: 'listener' }, 'artist').expect(403);
     const gift = await purchase('gifts', { releaseId: 'lagos-alte-1' }, artist).expect(201);
     await purchase('gifts/claim', { code: gift.body.code }, 'artist').expect(200);
@@ -478,8 +507,8 @@ describe.runIf(Boolean(database))('isolated alpha database', () => {
     expect(listener.supporter).toBe(true);
     await get('artist-page/songs', 'listener').expect(403);
     await purchase('alpha/plan', { plan: 'creators', expectedCents: 599 }, 'listener').expect(403);
-    await purchase('alpha/plan', { plan: 'creators', expectedCents: 1199 }, 'listener').expect(200);
-    await purchase('alpha/plan', { plan: 'creators', expectedCents: 599 }, 'artist').expect(200);
+    await purchase('alpha/plan', { plan: 'creators', expectedCents: 1200 }, 'listener').expect(200);
+    await purchase('alpha/plan', { plan: 'creators', expectedCents: 600 }, 'artist').expect(200);
     const both = await enroll('creators', ['listener','buyer','artist'], 'creators');
     expect(both.supporter).toBe(true);
     expect(both.artistProUntil).toBeTruthy();

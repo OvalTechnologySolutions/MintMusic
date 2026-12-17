@@ -65,7 +65,7 @@ export function RedeemCode({ reload, refresh }: { reload: () => void; refresh: (
     }}>
       <label htmlFor="redeem-code">Redeem code</label>
       <div className="alpha-row">
-        <input id="redeem-code" name="code" required maxLength={128} autoComplete="off" placeholder="Song gift or Mint Creators code" />
+        <input id="redeem-code" name="code" required maxLength={128} autoComplete="off" placeholder="Song gift or Mint Creator code" />
         <button className="primary" disabled={busy}>{busy ? 'Checking…' : 'Redeem'}</button>
       </div>
     </form>
@@ -123,7 +123,7 @@ export function GiftPlayer({ code, signedIn, collector, member }: {
     <small>Mint Player · {signedIn ? 'Song gift' : 'Free guest'}</small>
     {saved ? <>
       <h1>Saved to your collection</h1><p>{saved}</p>
-      {!collector && <p>Your song is saved. Mint Collector or Mint Creators unlocks your collection.</p>}
+      {!collector && <p>Your song is saved. Mint Collector or Mint Creator unlocks your collection.</p>}
       <Link href={collector ? '/?tab=Mint+Player&shelf=owned' : member ? '/?tab=Account' : '/'}>
         {collector ? 'Open collection' : member ? 'Go to Account' : 'Choose a plan'}</Link>
     </> : song ? <>

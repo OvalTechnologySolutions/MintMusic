@@ -26,12 +26,8 @@
 .alpha-mode, .alpha-edition { display: flex; align-items: center; gap: 18px; }
 .alpha-mode { justify-content: space-between; flex-wrap: wrap; margin-bottom: 12px; }
 .alpha .alpha-edition h2 { margin: 10px 0 4px; }
-.alpha-vinyl { perspective: 320px; flex-shrink: 0; }
-.alpha-vinyl > div {
-  transform: rotateX(24deg) rotateY(-22deg) rotateZ(-14deg);
-  border: 1px solid #ffffff42;
-  filter: drop-shadow(1px 2px 0 #4a5051) drop-shadow(2px 3px 0 #090909) drop-shadow(0 8px 7px #0008);
-}
+.alpha-vinyl { flex-shrink: 0; }
+.alpha-vinyl img { filter: drop-shadow(0 5px 7px #0008); }
 .alpha-access form { max-width: 620px; margin-top: 24px; }
 .alpha label select { display: block; margin-top: 6px; width: 100%; }
 .alpha fieldset { min-width: 0; }
@@ -264,7 +260,7 @@
 .record-rail[data-dragging] button.pressing { transition: none; cursor: grabbing; }
 .pressing > span { position: absolute; inset: 0; pointer-events: none; }
 .pressing .disc-lift { inset: 1%; transition: transform .65s var(--ease); }
-.pressing[data-mode=hook] .disc-lift { transform: translateY(-22%); }
+.pressing[data-mode=preview] .disc-lift { transform: translateY(-22%); }
 .record-sleeve {
   container-type: inline-size; overflow: hidden; border-radius: 3px; background: #213329;
   box-shadow: 0 42px 52px -18px #000b, 0 12px 19px -8px #030609ad, 0 2px 4px #08131288;
@@ -306,7 +302,7 @@
 .hub-info > div > span { font-size: 14px; color: #dce7e4; margin-top: 2px; }
 .hub-info small { font-size: 11px; text-transform: none; letter-spacing: .015em; margin-top: 4px; }
 .hub-transport { justify-content: center; gap: 7px; }
-.hub-tools { justify-content: end; gap: 4px; }
+.hub-tools { justify-content: end; gap: 4px; flex-wrap: wrap; }
 .alpha .playback-hub button {
   display: inline-flex; align-items: center; justify-content: center; min-width: 44px;
   padding: 8px; border: 0; background: none; border-radius: 30px; gap: 6px;
@@ -316,6 +312,7 @@
 .alpha .playback-hub .hub-play:hover:not(:disabled) { background: #bef7d9; }
 .hub-play svg { width: 27px; height: 27px; }
 .alpha .playback-hub .full-action { padding-inline: 15px; color: #b1ebd1; border: 1px solid #9ce4c14a; }
+.alpha .playback-hub .hub-repeat[aria-pressed=true] { color: #9ce4c1; background: #7fc7a521; }
 .hub-like[aria-pressed=true] svg { color: #9ce4c1; fill: currentColor; }
 .hub-time { gap: 14px; font-size: 11px; color: #ccd9d6; }
 .alpha .hub-time input[type=range] {
@@ -331,12 +328,12 @@
 .alpha .mint-results button:is(:hover,:focus-visible) .price-lock { background: #7fc7a525; border-color: #9ce4c1; }
 .alpha .mint-download { display: block; padding: 12px 0; font-size: 14px; }
 .alpha .collection-piece details p { font-size: 14px; margin: 4px 0; }
-@media (max-width: 1000px) {
+@media (max-width: 1120px) {
   .hub-filter span { display: none; }
   .hub-tools,.hub-transport { gap: 0; }
   .playback-hub { padding-inline: 16px; }
 }
-@media (max-width: 850px) {
+@media (max-width: 970px) {
   .hub-line { grid-template-columns: 1fr auto; gap: 4px; }
   .hub-tools { grid-column: 1/-1; justify-content: center; gap: 7px; }
   .hub-info { gap: 10px; }
@@ -359,7 +356,7 @@
   .hub-info small { white-space: normal; line-height: 1.3; }
   .hub-info > div > span { font-size: 13px; }
 }
-@media (max-width: 380px) {
+@media (max-width: 410px) {
   .hub-filter span { display: none; }
   .hub-tools { gap: 0; }
   .alpha .playback-hub button { min-width: 40px; }
@@ -611,3 +608,47 @@
   .song-stats thead { font-size: 12px; }
   .song-stats th, .song-stats td { padding: 12px 4px; }
 }
+
+.mint-layouts, .merch-formats { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 215px), 1fr)); }
+.alpha .mint-layouts button { white-space: normal; display: flex; align-items: center; text-align: left; gap: 14px; padding: 16px; }
+.mint-layouts small { display: block; margin-top: 4px; line-height: 1.4; }
+.alpha .mint-layouts button[aria-pressed=true], .merch-formats label:has(:checked) { border-color: #7fc7a5; background: #7fc7a518; }
+.alpha .mint-layouts button:disabled { opacity: .7; }
+.alpha .merch-formats { grid-template-columns: repeat(auto-fit, minmax(108px, 1fr)); margin: 24px 0; }
+.merch-formats legend { margin-bottom: 12px; }
+.alpha .merch-formats label {
+  display: grid; place-items: center; align-content: center; gap: 9px; cursor: pointer; position: relative;
+  min-height: 96px; font-size: 13px; text-align: center; margin: 0; padding: 8px; border: 1px solid #ffffff25; border-radius: 14px;
+}
+.alpha .merch-formats input[type=radio] { position: absolute; inset: 0; opacity: 0; height: 100%; margin: 0; cursor: pointer; }
+.merch-formats label:has(:focus-visible) { outline: 2px solid #7fc7a5; }
+.merch-formats svg, .artist-shop svg, .page-row a svg { color: #7fc7a5; display: inline-block; vertical-align: middle; margin-inline-end: 8px; }
+.merch-formats svg { margin: 0; }
+
+/* Metallic editions retain the mint accent on the brand and the record label. */
+.alpha[data-theme=chrome] {
+  --metal: linear-gradient(115deg, #98a1aa, #fcfdfd 24%, #bdc6ce 53%, #e0e1e1 75%, #a2abb3);
+  --edge: #e0e1e152; --accent: #e0e1e1; --panel: #2d3033; --ground: #0a0b0d; --glow: #61697270; --radius: 12px;
+}
+.alpha[data-theme=gold] {
+  --metal: linear-gradient(115deg, #caa55c, #ffebbc 24%, #caa55c 53%, #f4dba2 75%, #caa55c);
+  --edge: #caa55c66; --accent: #e8ca8b; --panel: #29231c; --ground: #0e0c09; --glow: #9e773753; --radius: 26px;
+}
+.alpha:is([data-theme=chrome],[data-theme=gold]) {
+  & .mint-atmosphere { background: radial-gradient(ellipse at 50% 38%, var(--glow), transparent 63%), var(--ground); }
+  & :is(article, dialog, .playback-hub, .mint-tour) {
+    background: linear-gradient(122deg, var(--panel), var(--ground) 145%); border-color: var(--edge);
+    border-radius: var(--radius); box-shadow: inset 0 1px 0 #ffffff13, 0 14px 32px #0003;
+  }
+  & nav { border-color: var(--edge); }
+  & :is(h1,h2) { font-family: var(--font-outfit), sans-serif; font-weight: 300; }
+  & :is(small, summary, a, .playback-hub .full-action, .hub-repeat[aria-pressed=true], .hub-like[aria-pressed=true] svg) { color: var(--accent); }
+  & .player-slider::before, & :is(button.primary, nav [aria-current], .playback-hub .hub-play) {
+    background: var(--metal); border-color: var(--edge); color: #142323; box-shadow: inset 0 1px #fff6;
+  }
+  & .playback-hub .full-action, & .player-slider { border-color: var(--edge); }
+  & .collection-shelf .collection-art { outline: 1px solid var(--edge); }
+}
+.alpha[data-theme=chrome] :is(.player-slider, .player-slider::before, nav button, .collection-tile .collection-art) { border-radius: 9px; }
+.alpha[data-theme=gold] .playback-hub { border-top: 2px solid #caa55c; }
+.alpha[data-theme=gold] nav { justify-content: space-evenly; }

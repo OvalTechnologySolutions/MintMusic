@@ -1,21 +1,19 @@
 import { Router } from 'express';
-import { demoUrl } from '../../lib/storage/demo.js';
+import { previewUrl } from '../../lib/storage/preview.js';
 import { createPlaybackToken, newSessionId } from '../../lib/playback-token.js';
 import { uploadLocalAudio } from './local-audio.js';
-import { validMediaLink, type ProviderKey } from '@mintmusic/shared';
+import { PREVIEW_MS, validMediaLink, type ProviderKey } from '@mintmusic/shared';
 import type {
   UploadIntentResponse,
 } from '@mintmusic/shared';
 import { getPrisma } from '../../lib/prisma.js';
 import {
-  presignRead,
   createPresignedUpload,
   mimeToFormat,
 } from '../../lib/storage/s3.js';
 import { z } from 'zod';
 import { env, isStorageConfigured } from '../../config/env.js';
 import { enqueueJob } from '../../workers/queue.js';
-import { processMedia } from '../../workers/media.js';
 import { actor, https, id, requireAlphaIfSandbox, slug, text, verified } from '../../middleware/alpha.js';
 import { attest, rightsSchema } from '../../services/rights.js';
 import { serializable, sandboxOnly } from '../../services/ledger.js';
@@ -95,39 +93,31 @@ mediaRouter.post(
 
 mediaRouter.get('/:id/status', async (req, res) => {
   const media = await (await getPrisma()).mediaAsset.findFirst({ where: { id: id.parse(req.params.id), creatorId: actor(req) },
-    select: { processingStatus: true, hookStatus: true, hookRevision: true, durationMs: true, hookError: true } });
+    select: { processingStatus: true, previewStartMs: true, durationMs: true } });
   if (!media) throw new NotFoundError();
   res.json(media);
 });
 
-mediaRouter.get('/:id/hook', async (req, res) => {
+mediaRouter.get('/:id/preview', async (req, res) => {
   const asset = await (await getPrisma()).mediaAsset.findFirst({
-    where: { id: id.parse(req.params.id), creatorId: actor(req), processingStatus: 'ready', privateProof: false, hookStatus: 'ready' },
-    select: { id: true, hookStorageKey: true, isDemo: true },
+    where: { id: id.parse(req.params.id), creatorId: actor(req), processingStatus: 'ready', privateProof: false },
+    select: { id: true },
   });
-  if (!asset?.hookStorageKey) throw new NotFoundError();
-  const url = asset.isDemo
-    ? demoUrl(asset.id, 'hook', createPlaybackToken(actor(req), 'artist-preview', newSessionId(), { kind: 'hook', mediaAssetId: asset.id }).token)
-    : await presignRead(asset.hookStorageKey, Math.min(env.PLAYBACK_TOKEN_TTL_SECONDS, 900));
-  res.set('Cache-Control', 'private, no-store').json({ url });
+  if (!asset) throw new NotFoundError();
+  const { token } = createPlaybackToken(actor(req), 'artist-preview', newSessionId(), { kind: 'preview', mediaAssetId: asset.id });
+  res.set('Cache-Control', 'private, no-store').json({ url: previewUrl(asset.id, token) });
 });
 
-mediaRouter.put('/:id/hook', async (req, res) => {
-  const offset = z.number().int().nonnegative();
-  const input = z.union([z.object({ hookStartMs: offset, hookEndMs: offset }).strict(),
-    z.object({ startMs: offset, endMs: offset }).strict().transform(value => ({ hookStartMs: value.startMs, hookEndMs: value.endMs }))]).parse(req.body);
+mediaRouter.put('/:id/preview', async (req, res) => {
+  const { startMs } = z.object({ startMs: z.number().int().nonnegative() }).strict().parse(req.body);
   const db = await getPrisma();
   const asset = await db.mediaAsset.findFirst({ where: { id: id.parse(req.params.id), creatorId: actor(req), privateProof: false, processingStatus: 'ready' } });
   if (!asset) throw new NotFoundError();
-  if (!asset.durationMs || input.hookEndMs > asset.durationMs || input.hookEndMs - input.hookStartMs !== 15000) throw new AppError('Expected 15 seconds within track', 400, 'INVALID_HOOK_RANGE');
-  if (asset.storageKey.startsWith('local-audio/') && env.NODE_ENV === 'production') throw new NotFoundError();
-  if (asset.isDemo) sandboxOnly();
-  else if (!env.REDIS_URL || !isStorageConfigured()) throw new ServiceUnavailableError('Media worker unavailable');
-  const row = await db.mediaAsset.update({ where: { id: asset.id }, data: { ...input, hookStatus: 'pending', hookError: null, hookStorageKey: null, hookRevision: { increment: 1 } } });
-  const job = { mediaAssetId: asset.id, hookRevision: row.hookRevision };
-  if (asset.isDemo) await processMedia(job);
-  else await enqueueJob('hook-extract', job, `hook-${asset.id}-${row.hookRevision}`);
-  res.status(202).json({ ...job, hookStatus: asset.isDemo ? 'ready' : 'pending' });
+  if (!asset.durationMs || startMs + PREVIEW_MS > asset.durationMs) {
+    throw new AppError('Choose a start with 20 seconds remaining.', 400, 'INVALID_PREVIEW_RANGE');
+  }
+  await db.mediaAsset.update({ where: { id: asset.id }, data: { previewStartMs: startMs } });
+  res.json({ startMs, durationMs: PREVIEW_MS });
 });
 
 export const catalogRouter = Router();
@@ -135,12 +125,12 @@ const providerLink = (key: ProviderKey) => z.string().trim().refine(value => val
 catalogRouter.use(requireInternalUser, ensureDatabase, requireAlphaIfSandbox, requireApprovedCreator);
 const discovery = {
   tempoBpm: z.number().int().min(30).max(300).optional(), moodTags: z.array(slug).max(15).optional(),
-  streamPolicy: z.enum(['owned','public_full','hook_only']).optional(), sceneSlug: slug.optional(),
+  streamPolicy: z.enum(['owned','public_full','preview_only']).optional(), sceneSlug: slug.optional(),
 };
 catalogRouter.post('/releases', async (req, res) => {
-  const { tracks, hookTrackNumber, ...body } = z.object({ ...discovery, title: text(160), description: text(4000).optional(), genreTags: z.array(slug).max(20).optional(),
+  const { tracks, featuredTrackNumber, ...body } = z.object({ ...discovery, title: text(160), description: text(4000).optional(), genreTags: z.array(slug).max(20).optional(),
     type: z.enum(['single','ep','album','music_video','visualizer']), coverUrl: https.optional(), currency: z.literal('usd').optional(),
-    hookTrackNumber: z.number().int().positive().optional(),
+    featuredTrackNumber: z.number().int().positive().optional(),
     youtubeUrl: providerLink('youtubeUrl'), spotifyUrl: providerLink('spotifyUrl'),
     soundcloudUrl: providerLink('soundcloudUrl'), appleMusicUrl: providerLink('appleMusicUrl'),
     offerType: z.enum(['standard','micro_drop']).default('standard'), priceCents: z.number().int().min(0).max(1000000), mediaAssetId: id.optional(),
@@ -148,14 +138,14 @@ catalogRouter.post('/releases', async (req, res) => {
   }).strict().parse(req.body);
   const creatorId = actor(req);
   const multi = body.type === 'album' || body.type === 'ep';
-  if (multi ? !tracks || body.mediaAssetId : !body.mediaAssetId || tracks || hookTrackNumber) {
+  if (multi ? !tracks || body.mediaAssetId : !body.mediaAssetId || tracks || featuredTrackNumber) {
     throw new AppError('Invalid track selection', 400, 'VALIDATION_ERROR');
   }
   if (tracks) {
     tracks.sort((first, second) => first.trackNumber - second.trackNumber);
     if (tracks.some((track, index) => track.trackNumber !== index + 1) ||
         new Set(tracks.map(track => track.mediaAssetId)).size !== tracks.length ||
-        (hookTrackNumber && hookTrackNumber > tracks.length)) {
+        (featuredTrackNumber && featuredTrackNumber > tracks.length)) {
       throw new AppError('Use distinct recordings and consecutive track numbers starting at 1.', 400, 'VALIDATION_ERROR');
     }
   }
@@ -169,20 +159,16 @@ catalogRouter.post('/releases', async (req, res) => {
       releases: { none: body.offerType === 'micro_drop' ? {} : { offerType: 'micro_drop' } }, ...(body.offerType === 'micro_drop' ? { tracks: { none: {} } } : {}) } });
     if (assets.length !== ids.length) throw new AppError('Unavailable media asset', 400, 'VALIDATION_ERROR');
     if (body.sceneSlug && !await tx.scene.findUnique({ where: { slug: body.sceneSlug } })) throw new NotFoundError('Scene not found');
-    const featured = hookTrackNumber && tracks?.[hookTrackNumber - 1];
-    if (featured && !assets.some(asset => asset.id === featured.mediaAssetId && asset.hookStatus === 'ready' && asset.hookStorageKey)) {
-      throw new AppError('The featured track needs a ready 15-second hook.', 422, 'INVALID_HOOK');
-    }
     const created = await tx.release.create({
       data: { ...body, creatorId, tracks: tracks ? { create: tracks.map(track => ({
         ...track, durationMs: assets.find(asset => asset.id === track.mediaAssetId)?.durationMs,
       })) } : undefined },
       include: { tracks: { orderBy: { trackNumber: 'asc' } } },
     });
-    if (!hookTrackNumber) return created;
-    const hookTrackId = created.tracks[hookTrackNumber - 1].id;
-    await tx.release.update({ where: { id: created.id }, data: { hookTrackId } });
-    return { ...created, hookTrackId };
+    if (!featuredTrackNumber) return created;
+    const featuredTrackId = created.tracks[featuredTrackNumber - 1].id;
+    await tx.release.update({ where: { id: created.id }, data: { featuredTrackId } });
+    return { ...created, featuredTrackId };
   });
   res.status(201).json({ release });
 });
@@ -191,11 +177,11 @@ catalogRouter.put('/releases/:id/rights', async (req, res) => {
   res.json(await serializable(tx => attest(tx, actor(req), id.parse(req.params.id), input)));
 });
 catalogRouter.patch('/releases/:id/discovery', async (req, res) => {
-  const input = z.object({ ...discovery, hookTrackId: id.optional(), syncEnabled: z.boolean().optional(), syncTiers: z.array(z.enum(['creator','commercial'])).max(2).optional() }).strict().parse(req.body);
+  const input = z.object({ ...discovery, featuredTrackId: id.optional(), syncEnabled: z.boolean().optional(), syncTiers: z.array(z.enum(['creator','commercial'])).max(2).optional() }).strict().parse(req.body);
   const db = await getPrisma();
   const release = await db.release.findFirst({ where: { id: id.parse(req.params.id), creatorId: actor(req) }, include: { tracks: true } });
   if (!release) throw new NotFoundError();
-  if (input.hookTrackId && !release.tracks.some(track => track.id === input.hookTrackId)) throw new NotFoundError('Unknown track');
+  if (input.featuredTrackId && !release.tracks.some(track => track.id === input.featuredTrackId)) throw new NotFoundError('Unknown track');
   if (input.sceneSlug && !await db.scene.findUnique({ where: { slug: input.sceneSlug } })) throw new NotFoundError('Unknown scene');
   if (input.streamPolicy === 'public_full' && !release.rightsAttestedAt) throw new AppError('Attestation required', 403, 'RIGHTS_REQUIRED');
   if (release.offerType === 'micro_drop' && input.streamPolicy && input.streamPolicy !== 'owned') throw new AppError('Paid media', 403, 'FORBIDDEN');
@@ -223,7 +209,7 @@ catalogRouter.get(
     const releases = await db.release.findMany({
       where: { creatorId: req.userId! },
       orderBy: { createdAt: 'desc' },
-      include: { tracks: { include: { mediaAsset: { select: { id: true, processingStatus: true, drmStatus: true, hookStatus: true } } } } },
+      include: { tracks: { include: { mediaAsset: { select: { id: true, processingStatus: true, drmStatus: true, previewStartMs: true } } } } },
     });
     res.json({ releases });
   })

@@ -4,7 +4,7 @@ import { ServiceUnavailableError } from './errors.js';
 
 export interface PlaybackClaims {
   mediaAssetId?: string;
-  kind?: 'hook' | 'full';
+  kind?: 'preview' | 'full';
   sub: string;
   releaseId: string;
   trackId?: string;
@@ -22,7 +22,7 @@ export function createPlaybackToken(
   userId: string,
   releaseId: string,
   sessionId: string,
-  options?: { trackId?: string; drmSystem?: string; mediaAssetId?: string; kind?: 'hook' | 'full' }
+  options?: { trackId?: string; drmSystem?: string; mediaAssetId?: string; kind?: 'preview' | 'full' }
 ): { token: string; expiresAt: Date } {
   if (!signingKey) {
     throw new ServiceUnavailableError('Playback is not configured');

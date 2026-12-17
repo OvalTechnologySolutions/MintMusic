@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
+import { useLayouts } from './Layouts';
 import { License } from './License';
 import { signOut, useSession } from 'next-auth/react';
 import { mintAccess, formatUsdMicros, type AlphaContext, type CollectionItem, type User, type WalletDto } from '@mintmusic/shared';
@@ -67,6 +68,8 @@ function Workspace({ context, reload, plans }: { context: Context; plans: () => 
   const params = useSearchParams();
   const access = mintAccess(context.allowedRoles);
   const [license, setLicense] = useState(access.collector ? params.get('license') : null);
+  const setup = useRef<() => void>(null);
+  const [profileVersion, setProfileVersion] = useState(0);
   const profile = useData<{ user: User }>('alpha/profile');
   const artistId = access.collector ? params.get('artist') : null;
   const [artistMode, setArtistMode] = useState(params.get('view') === 'artist');
@@ -122,6 +125,7 @@ function Workspace({ context, reload, plans }: { context: Context; plans: () => 
     setNotice('');
   }
   const [revision, setRevision] = useState(0);
+  const { theme, picker, editions } = useLayouts(profile.data?.user.id, revision);
   const [order, setOrder] = useState<(Order & { key: string }) | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -137,23 +141,17 @@ function Workspace({ context, reload, plans }: { context: Context; plans: () => 
     setOrder({ ...details, key: crypto.randomUUID() });
     dialog.current?.showModal();
   };
-  const collect: Collect = async ({ releaseId, title, priceCents }) => {
-    if (!access.collector) { setNotice('Join Mint Creators to collect music.'); return; }
+  const collect: Collect = ({ releaseId, title, priceCents }) => {
+    if (!access.collector) { setNotice('Join Mint Creator to collect music.'); return; }
     if (busy || owned.has(releaseId)) return;
+    if (player.waiting || player.playing) player.toggle();
     if (priceCents === 25) {
       checkout({ title, cents: priceCents, path: 'drops/' + releaseId + '/purchase', body: {},
-        details: 'Unlock this release in your collection. 85% goes to rights holders.' });
+        details: 'Collect the full release from your wallet. 85% goes to rights holders.' });
       return;
     }
-    if (priceCents !== 0) return;
-    setBusy(true);
-    setNotice('');
-    try {
-      await api('collection/' + releaseId + '/free', {}, { method: 'PUT' });
-      setNotice(title + ' · Added to Collection');
-      setRevision(value => value + 1);
-    } catch (reason) { setNotice((reason as Error).message); }
-    finally { setBusy(false); }
+    if (priceCents === 0) checkout({ title, cents: 0, path: 'collection/' + releaseId + '/free', body: {}, method: 'PUT',
+      details: 'Add the full release to your collection for free. Your wallet balance stays the same.' });
   };
   const spending = BigInt(wallet.data?.spendingMicros ?? '0');
   const remaining = spending - BigInt(order?.cents ?? 0) * 10000n;
@@ -178,16 +176,16 @@ function Workspace({ context, reload, plans }: { context: Context; plans: () => 
     } catch (reason) { setError((reason as Error).message); }
     finally { setBusy(false); }
   }
-  return <div data-tour={touring ? tourTab : undefined} className={'alpha mint-workspace' + (tab === 'Mint Player' ? ' on-deck' : '')}><div className="mint-atmosphere mint-grain" aria-hidden />
+  return <div data-theme={theme} data-tour={touring ? tourTab : undefined} className={'alpha mint-workspace' + (tab === 'Mint Player' ? ' on-deck' : '')}><div className="mint-atmosphere mint-grain" aria-hidden />
     <header><MintMusicLogo size={32} /><small>{context.sandbox ? 'Alpha sandbox' : 'Alpha'} · {context.fixture ? 'Demo account' : context.cohort}</small>
-      <div className="mint-account"><ProfileButton user={profile.data?.user} revision={revision} />
+      <div className="mint-account"><ProfileButton setup={setup} onSaved={() => setProfileVersion(version => version + 1)} user={profile.data?.user} revision={revision} />
       <button onClick={() => setTab('Account')}>{wallet.data ? formatUsdMicros(wallet.data.spendingMicros) : 'Wallet'} ↗</button></div></header>
     {access.both && <div className="alpha-mode"><small>{artist ? 'Artist' : 'Collector'} view</small>
       <button onClick={switchView}>Switch to {artist ? 'collector' : 'artist'} view</button></div>}
     <nav aria-label="Main">{tabs.map(name => <button key={name} aria-current={tab === name ? 'page' : undefined}
       onClick={() => { setTab(name); setNotice(''); }}>{name}</button>)}</nav>
     {context.fixture && <p className="alpha-demo">Demo accounts · Generated audio · Test funds only</p>}
-    {touring && <Walkthrough tab={tourTab} approved={access.artist} collector={access.collector} navigate={navigateTour} dismiss={dismissTour} />}
+    {touring && <Walkthrough setup={() => setup.current?.()} tab={tourTab} approved={access.artist} collector={access.collector} navigate={navigateTour} dismiss={dismissTour} />}
     {notice && <p role="status" className="alpha-notice">{notice}</p>}
     {wallet.error && <button onClick={wallet.retry}>Wallet unavailable · Retry</button>}
     {collection.error && <button onClick={collection.retry}>Collection unavailable · Retry</button>}
@@ -198,12 +196,12 @@ function Workspace({ context, reload, plans }: { context: Context; plans: () => 
       {access.collector && <MintPlayer library={showCollection ? (liked ? player.likes.data?.items : collection.data?.items)?.flatMap(tracksFor) ?? [] : null}
         visible={tab === 'Mint Player'} license={setLicense} {...{ player, collect, owned, revision }} />}
       {tab === 'Mint Player' && <section id="player-shelf" className="player-shelf">
-        {showCollection ? <Library {...{ player, checkout, revision, liked, setLiked }} items={collection.data?.items} /> :
+        {showCollection ? <Library owned={editions} {...{ player, checkout, revision, liked, setLiked }} items={collection.data?.items} /> :
           <ListeningHistory player={player} />}
       </section>}
       {tab === 'Market' && <Market {...{ checkout, revision }} />}
       {artist && tab === 'Artist Dashboard' && <Artist fixture={profile.data?.user.id === 'artist-lagos-alte'} pro={!context.sandbox || !!context.artistProUntil} revision={revision} plans={plans} />}
-      {artist && tab === 'Artist page' && profile.data && <ArtistEditor collect={collect} artistId={profile.data.user.id} player={player}
+      {artist && tab === 'Artist page' && profile.data && <ArtistEditor key={profileVersion} collect={collect} artistId={profile.data.user.id} player={player}
         refresh={() => setRevision(value => value + 1)} />}
       {artist && tab === 'Drop music' && <SongDrop fixture={context.fixture} />}
       {artist && tab === 'Merch & physical' && <MerchDrop />}
@@ -215,6 +213,7 @@ function Workspace({ context, reload, plans }: { context: Context; plans: () => 
           window.scrollTo(0, 0);
         }}>Replay walkthrough</button>}
         <Account refresh={() => setRevision(value => value + 1)} {...{ context, reload, checkout, revision, plans }} wallet={wallet.data}>
+          {picker}
           {profile.error && <button onClick={profile.retry}>Account unavailable · Retry</button>}
         </Account>
       </>}

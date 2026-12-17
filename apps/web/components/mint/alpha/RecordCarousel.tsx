@@ -39,7 +39,7 @@ function Pickup({ down }: { down: boolean }) {
 
 export function RecordCarousel({ at, position, playing, mode, move, toggle }: {
   at: (offset: number) => Selection | undefined; position: number; playing: boolean;
-  mode: 'hook' | 'full' | 'idle'; move: (delta: number) => void; toggle: () => void;
+  mode: 'preview' | 'full' | 'idle'; move: (delta: number) => void; toggle: () => void;
 }) {
   const reduced = useReducedMotion() ?? false;
   const drag = useRef<{ x: number; y: number; time: number; id: number } | null>(null);

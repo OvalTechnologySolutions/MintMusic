@@ -45,7 +45,7 @@ healthRouter.get('/capabilities', (_req, res) => {
   const body: ApiCapabilitiesResponse = {
     version: config.apiVersion,
     features: {
-      alpha: base, verification: base, epk: base, scenes: base, hooks: isStorageConfigured() ? base : simulated,
+      alpha: base, verification: base, epk: base, scenes: base, previews: isStorageConfigured() ? base : simulated,
       sync: simulated, drops: simulated, market: simulated, supporter: simulated, wallet: simulated,
       releases: isDatabaseConfigured() ? 'beta' : 'planned',
       music_moments: 'planned',

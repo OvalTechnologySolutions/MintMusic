@@ -41,7 +41,7 @@ export const requireMember: RequestHandler = async (req, res, next) => {
 export const requireCollector: RequestHandler = async (req, res, next) => {
   if (env.ALPHA_SANDBOX_MODE && env.ALPHA_INVITE_REQUIRED) {
     const access = res.locals.alphaAccess ?? await alphaAccess(await getPrisma(), actor(req));
-    if (!access.collector) throw new AppError('Mint Collector or Mint Creators required.', 403, 'COLLECTOR_REQUIRED');
+    if (!access.collector) throw new AppError('Mint Collector or Mint Creator required.', 403, 'COLLECTOR_REQUIRED');
   }
   next();
 };

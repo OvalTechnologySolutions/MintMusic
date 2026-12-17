@@ -72,12 +72,11 @@ async function seed() {
       await db.mediaAsset.upsert({ where: { id: mediaAssetId }, update: {}, create: {
         id: mediaAssetId, creatorId, filename: `${mediaAssetId}.wav`, mimeType: 'audio/wav', format: 'wav', processingStatus: 'ready',
         isDemo: true, byteSize: BigInt(44 + durationMs * 32), durationMs, storageKey: `demo/${mediaAssetId}.wav`,
-        ...(!drop ? { hookStartMs: 5000, hookEndMs: 20000, hookStatus: 'ready', hookRevision: 1, hookStorageKey: `demo/${mediaAssetId}/1.wav` } : {}),
       } });
       await db.release.upsert({ where: { id: releaseId }, update: {}, create: {
         id: releaseId, creatorId, mediaAssetId, title: `${displayName} — ${['Dawn','After Hours','Low Tide','Studio cut'][index]}`,
         sceneSlug: slug, type: 'single', published: true, publishedAt: new Date(), offerType: drop ? 'micro_drop' : 'standard',
-        priceCents: drop ? 25 : 0, streamPolicy: drop ? 'owned' : 'public_full', genreTags: [genre], tempoBpm: 90 + index * 15,
+        priceCents: 25, streamPolicy: drop ? 'owned' : 'public_full', genreTags: [genre], tempoBpm: 90 + index * 15,
         freshnessTier: index === 1 ? 'rising' : 'new_release', moodTags: [index % 2 ? 'energetic' : 'chill'], syncEnabled: !drop,
         syncTiers: drop ? [] : ['creator','commercial'], rightsAttestedAt: new Date(), rightsVersion: TERMS_VERSION,
         splits: { create: { beneficiaryId: creatorId, shareBps: 10000 } },
@@ -116,8 +115,8 @@ async function seed() {
     const supply = tier === 'discovery' ? 250 : 50;
     const seriesId = `alpha-${tier}`;
     await db.collectorSeries.upsert({ where: { id: seriesId }, update: {}, create: {
-      id: seriesId, releaseId: 'lagos-alte-0', tier, title: `Dawn ${tier}`, published: true, supply, primaryPriceCents: tier === 'discovery' ? 300 : 999,
-      perks: ['Numbered discoverer badge'], editions: { createMany: { data: Array.from({ length: supply }, (_, index) => ({ serialNumber: index + 1 })) } },
+      id: seriesId, releaseId: 'lagos-alte-0', tier, title: tier === 'core' ? 'Mint Core Badge' : 'Mint Discovery Badge', published: true, supply, primaryPriceCents: tier === 'discovery' ? 300 : 999,
+      perks: ['Numbered Dawn badge', 'Unlocks the limited-edition ' + (tier === 'core' ? 'Gold Mint' : 'Chrome Mint') + ' layout'], editions: { createMany: { data: Array.from({ length: supply }, (_, index) => ({ serialNumber: index + 1 })) } },
     } });
   }
   await command('alpha-seller', 'seed', 'alpha-seed-listing-v1', {}, async (tx, key) => {

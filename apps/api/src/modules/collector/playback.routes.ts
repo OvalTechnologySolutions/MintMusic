@@ -1,11 +1,12 @@
 import { Router, type RequestHandler } from 'express';
 import { z } from 'zod';
-import type { PlaybackTokenResponse } from '@mintmusic/shared';
+import { PREVIEW_MS, type PlaybackTokenResponse } from '@mintmusic/shared';
 import { env, isDrmConfigured } from '../../config/env.js';
 import { buildDrmPlaybackUrls } from '../../lib/drm/playback.js';
 import { AppError, ForbiddenError, NotFoundError } from '../../lib/errors.js';
 import { createPlaybackToken, hashToken, newSessionId } from '../../lib/playback-token.js';
 import { getPrisma } from '../../lib/prisma.js';
+import { previewUrl } from '../../lib/storage/preview.js';
 import { demoUrl } from '../../lib/storage/demo.js';
 import { presignRead } from '../../lib/storage/s3.js';
 import { actor, id, member, slug, text } from '../../middleware/alpha.js';
@@ -13,8 +14,8 @@ import { hash, serializable } from '../../services/ledger.js';
 
 export const playbackRouter = Router();
 const invalid = () => new AppError('Invalid playback session', 422, 'INVALID_PLAYBACK_SESSION');
-const request = z.object({ releaseId: id, trackId: id.nullish(), kind: z.enum(['hook', 'full']).default('full'),
-  deviceHint: text(120).optional(), parentHookSessionId: id.optional(), drmSystem: z.enum(['widevine','fairplay']).optional() }).strict();
+const request = z.object({ releaseId: id, trackId: id.nullish(), kind: z.enum(['preview', 'full']).default('full'),
+  deviceHint: text(120).optional(), parentPreviewSessionId: id.optional(), drmSystem: z.enum(['widevine','fairplay']).optional() }).strict();
 
 export const startPlayback: RequestHandler = async (req, res) => {
   const input = request.parse(req.body);
@@ -26,28 +27,27 @@ export const startPlayback: RequestHandler = async (req, res) => {
   } });
   if (env.ALPHA_SANDBOX_MODE && env.ALPHA_INVITE_REQUIRED && !res.locals.alphaAccess?.collector &&
       !(res.locals.alphaAccess?.artist && release?.creatorId === userId)) {
-    throw new ForbiddenError('Mint Collector or Mint Creators required.');
+    throw new ForbiddenError('Mint Collector or Mint Creator required.');
   }
   const giftedTrack = input.trackId && kind === 'full' && await db.songGift.findFirst({
     where: { releaseId, trackId: input.trackId, claimedById: userId }, select: { id: true },
   });
   if (!release || (!release.published && !release.purchases.length && !giftedTrack)) throw new NotFoundError();
-  if (kind === 'full' && !giftedTrack && !release.purchases.length && (release.streamPolicy !== 'public_full' || !release.rightsAttestedAt)) throw new ForbiddenError('Purchase required');
-  const trackId = input.trackId ?? (kind === 'hook' ? release.hookTrackId ?? undefined : undefined);
-  if (kind === 'hook' && (!release.published || trackId !== (release.hookTrackId ?? undefined))) throw new NotFoundError();
+  if (kind === 'full' && !giftedTrack && !release.purchases.length && release.creatorId !== userId) throw new ForbiddenError('Purchase required');
+  const trackId = input.trackId ?? (kind === 'preview' ? release.featuredTrackId ?? undefined : undefined);
+  if (kind === 'preview' && (!release.published || !release.rightsAttestedAt)) throw new NotFoundError();
   const asset = trackId ? release.tracks.find(track => track.id === trackId)?.mediaAsset : release.mediaAsset;
   if (!asset || asset.privateProof || asset.processingStatus !== 'ready' || asset.creatorId !== release.creatorId) throw new NotFoundError('Media unavailable');
-  if (kind === 'hook' && (!asset.hookStorageKey || asset.hookStatus !== 'ready')) throw new NotFoundError('Hook unavailable');
+  if (kind === 'preview' && !asset.durationMs) throw new NotFoundError('Preview unavailable');
   const sessionId = newSessionId();
   const drmSystem = input.drmSystem ?? 'widevine';
   const { token, expiresAt } = createPlaybackToken(userId, releaseId, sessionId, { trackId, kind, mediaAssetId: asset.id, drmSystem });
   const response: PlaybackTokenResponse = { sessionId, streamUrl: '', expiresAt: expiresAt.toISOString(), mimeType: asset.mimeType };
-  if (asset.isDemo) {
+  if (kind === 'preview') {
+    response.streamUrl = previewUrl(asset.id, token);
+    response.mimeType = 'audio/wav';
+  } else if (asset.isDemo) {
     response.streamUrl = demoUrl(asset.id, kind, token);
-    response.mimeType = asset.mimeType;
-  } else if (kind === 'hook') {
-    response.streamUrl = await presignRead(asset.hookStorageKey!, env.PLAYBACK_TOKEN_TTL_SECONDS);
-    response.mimeType = 'audio/mp4';
   } else if (isDrmConfigured() && env.DRM_PROVIDER !== 'mock' && asset.drmStatus === 'ready' && env.S3_PUBLIC_URL) {
     const drm = buildDrmPlaybackUrls(asset, asset.id, token, drmSystem);
     response.streamUrl = drm.manifestUrl;
@@ -59,13 +59,13 @@ export const startPlayback: RequestHandler = async (req, res) => {
   await serializable(async tx => {
     await tx.$queryRaw`SELECT id FROM users WHERE id = ${userId} FOR UPDATE`;
     const now = new Date();
-    if (input.parentHookSessionId) {
-      const parent = await tx.playbackSession.findFirst({ where: { id: input.parentHookSessionId, userId, kind: 'hook', releaseId, trackId: trackId ?? null, expiresAt: { gt: now } } });
+    if (input.parentPreviewSessionId) {
+      const parent = await tx.playbackSession.findFirst({ where: { id: input.parentPreviewSessionId, userId, kind: 'preview', releaseId, trackId: trackId ?? null, expiresAt: { gt: now } } });
       if (kind !== 'full' || !parent) throw invalid();
     }
     if (kind === 'full') await tx.playbackSession.updateMany({ where: { userId, kind, closedAt: null }, data: { closedAt: now } });
     await tx.playbackSession.create({ data: { id: sessionId, userId, releaseId, trackId, mediaAssetId: asset.id, kind, drmSystem, tokenHash: hashToken(token), expiresAt,
-      durationMs: kind === 'hook' ? 15000 : asset.durationMs, parentHookSessionId: input.parentHookSessionId, deviceHash: input.deviceHint ? hash(input.deviceHint) : undefined } });
+      durationMs: kind === 'preview' ? Math.min(PREVIEW_MS, asset.durationMs!) : asset.durationMs, parentPreviewSessionId: input.parentPreviewSessionId, deviceHash: input.deviceHint ? hash(input.deviceHint) : undefined } });
   });
   res.json(response);
 };
@@ -76,7 +76,7 @@ const source = z.enum(['collection','discovery','radio','feed']);
 const common = { source, releaseId: id, deviceType: text(50).optional(), city: text(100).optional(), countryCode: z.string().regex(/^[A-Z]{2}$/).optional(), sceneSlug: slug.optional() };
 const legacy = z.object({ ...common, listenedMs: milliseconds }).strict();
 const progress = z.object({ ...common, source: source.default('discovery'), releaseId: id.optional(), sessionId: id, eventId: z.string().uuid(),
-  kind: z.enum(['hook','full']).optional(), eventType: z.enum(['start','progress','complete','expand','skip']).default('progress'),
+  kind: z.enum(['preview','full']).optional(), eventType: z.enum(['start','progress','complete','expand','skip']).default('progress'),
   cumulativeMs: milliseconds.optional(), listenedMs: milliseconds.optional() }).strict().refine(body => (body.cumulativeMs === undefined) !== (body.listenedMs === undefined));
 
 export const recordPlay: RequestHandler = async (req, res) => {
@@ -110,7 +110,7 @@ export const recordPlay: RequestHandler = async (req, res) => {
       splits: { select: { beneficiaryId: true } },
     } });
     let exclusionReason: string | null = null;
-    if (session.kind !== 'full') exclusionReason = 'hook';
+    if (session.kind !== 'full') exclusionReason = 'preview';
     else if (!acceptedMs) exclusionReason = 'no_progress';
     else if (release.creatorId === userId || release.splits.some(split => split.beneficiaryId === userId)) exclusionReason = 'self';
     else if (!release.rightsAttestedAt || release.creator.creatorStatus !== 'approved' || !release.creator.verifications.length) exclusionReason = 'unverified';

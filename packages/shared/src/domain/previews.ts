@@ -1,7 +1,7 @@
 import type { ReleaseMedia } from './release-media.js';
 
 export type FreshnessTier = 'new_release' | 'rising' | 'established';
-export interface HookQuery {
+export interface PreviewQuery {
   sceneSlug?: string;
   city?: string;
   genre?: string;
@@ -13,7 +13,7 @@ export interface HookQuery {
   cursor?: string;
   limit?: number;
 }
-export interface HookItem extends ReleaseMedia {
+export interface PreviewItem extends ReleaseMedia {
   priceCents: number;
   releaseType?: 'ep' | 'album';
   releaseTitle?: string;
@@ -24,6 +24,7 @@ export interface HookItem extends ReleaseMedia {
   creatorId: string;
   artist: string;
   verified: boolean;
+  syncEnabled: boolean;
   coverUrl: string | null;
   sceneSlug: string | null;
   city: string | null;
@@ -31,10 +32,8 @@ export interface HookItem extends ReleaseMedia {
   bpm: number | null;
   mood: string[];
   freshness: FreshnessTier;
-  hookUrl: string;
-  expiresAt: string;
-  durationMs: 15000;
-  fullAccess: 'public' | 'owned' | 'locked';
+  durationMs: number;
+  fullAccess: 'owned' | 'locked';
 }
 export interface SceneSummary { slug: string; name: string; city: string; countryCode: string; genre: string }
 export interface SceneDetailResponse {
@@ -42,20 +41,19 @@ export interface SceneDetailResponse {
   topReleases: { id: string; title: string; creatorId: string; artist: string; listens: number }[];
   topCreators: { id: string; name: string; listens: number }[];
 }
-export interface HookSelectionRequest { hookStartMs: number; hookEndMs: number }
+export const PREVIEW_MS = 20_000;
+export interface PreviewSelectionRequest { startMs: number }
 export type ProcessingState = 'pending' | 'processing' | 'ready' | 'failed';
 export interface MediaStatusResponse {
   processingStatus: ProcessingState;
-  hookStatus: ProcessingState | null;
-  hookRevision: number;
+  previewStartMs: number;
   durationMs: number | null;
-  hookError: string | null;
 }
 export interface PlaybackSessionRequest {
   releaseId: string;
   trackId?: string | null;
-  kind: 'hook' | 'full';
-  parentHookSessionId?: string;
+  kind: 'preview' | 'full';
+  parentPreviewSessionId?: string;
   deviceHint?: string;
 }
 export interface SessionProgressRequest {

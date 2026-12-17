@@ -1,7 +1,7 @@
 'use client';
 
 import { useRef, useState } from 'react';
-import type { HookItem, SceneSummary } from '@mintmusic/shared';
+import type { PreviewItem, SceneSummary } from '@mintmusic/shared';
 import { api, type Collect, price, useData, usePages } from './client';
 import { wrap, type Player, type QueueTrack } from './Player';
 import { ReleaseExtras } from './ReleaseExtras';
@@ -26,26 +26,26 @@ export function MintPlayer({ player, collect, owned, revision, license, visible,
   if (mood) params.set('mood', mood);
   if (genre) params.set('genre', genre);
   if (fresh) params.set('freshnessTier', fresh);
-  const hooks = usePages<HookItem>('hooks?' + params, revision);
-  const items = hooks.data?.items ?? [];
+  const previews = usePages<PreviewItem>('previews?' + params, revision);
+  const items = previews.data?.items ?? [];
   const { selection, radio, position, queue } = player;
   const external = !!selection && !radio;
   const useQueue = external && !selection.fromCollection && queue.length > 1;
-  const index = external ? items.findIndex(row => row.releaseId === selection.releaseId) : radio ? position : 0;
+  const index = external ? items.findIndex(row => row.releaseId === selection.releaseId && row.trackId == selection.trackId) : radio ? position : 0;
   const shelf = visible ? library : null;
   const shelfIndex = selection && shelf ? shelf.findIndex(row => row.releaseId === selection.releaseId &&
     row.trackId == selection.trackId && row.kind === selection.kind) : 0;
   const label = selection ?? (visible ? (shelf ? shelf[0] : items[0]) : undefined);
-  const song = shelf ? items.find(row => row.releaseId === label?.releaseId) : items[wrap(index, items.length)];
-  const matched = song && song.releaseId === label?.releaseId;
-  const fullAllowed = matched && (song.fullAccess !== 'locked' || owned.has(song.releaseId));
+  const song = shelf ? items.find(row => row.releaseId === label?.releaseId && row.trackId == label.trackId) : items[wrap(index, items.length)];
+  const matched = song && song.releaseId === label?.releaseId && song.trackId == label.trackId;
+  const fullAllowed = !!label && (owned.has(label.releaseId) || (matched && song.fullAccess === 'owned'));
   const releaseQueue = song?.tracks?.map(track => ({
     releaseId: song.releaseId, trackId: track.id, title: track.title,
-    artist: song.artist, coverUrl: song.coverUrl, kind: 'full' as const,
+    artist: song.artist, coverUrl: song.coverUrl, priceCents: song.priceCents, kind: fullAllowed ? 'full' as const : 'preview' as const,
   })) ?? [];
-  const offers = useData<{ tiers: unknown[] }>(visible && matched ? 'sync/offers/' + song.releaseId : null);
-  const cents = matched ? song.priceCents : selection?.priceCents;
-  const collected = !!label && owned.has(label.releaseId);
+  const offers = useData<{ tiers: unknown[] }>(visible && matched && song.syncEnabled && song.verified ? 'sync/offers/' + song.releaseId : null);
+  const cents = matched ? song.priceCents : label?.priceCents;
+  const collected = !!fullAllowed || !!(selection?.kind === 'full' && selection.fromCollection);
   function showPanel(filters: boolean) {
     setNotice('');
     setSettings(filters);
@@ -71,7 +71,7 @@ export function MintPlayer({ player, collect, owned, revision, license, visible,
       }
       if (!visible) return;
     }
-    if (items.length) player.playQueue(items.map(item => ({ ...item, kind: 'hook' })), index + delta, true);
+    if (items.length) player.playQueue(items.map(item => ({ ...item, kind: 'preview' })), index + delta, true);
   }
   function toggle() {
     if (selection) player.toggle();
@@ -93,26 +93,26 @@ export function MintPlayer({ player, collect, owned, revision, license, visible,
   ] as const;
   const activeFilters = filters.filter(([, value]) => value).length;
   const metadata = matched ? [song.genre.map(genreName).join(' / '), song.city, ...song.mood].filter(Boolean).join(' · ') : '';
-  const isHook = (selection ?? shelf?.[0])?.kind !== 'full';
+  const isPreview = (selection ?? shelf?.[0])?.kind !== 'full';
   const allowSkip = shelf ? shelf.length > 1 || (shelf.length === 1 && shelfIndex < 0) : radio || (visible && items.length > 0);
   return <>
     {visible && <>
-      {!selection && !shelf && (hooks.error ? <button onClick={hooks.retry}>Mint Player unavailable · Retry</button> :
-        !hooks.data ? <p>Loading hooks…</p> : !song ? <p>No hooks match. Try another genre or scene in Filters.</p> : null)}
+      {!selection && !shelf && (previews.error ? <button onClick={previews.retry}>Mint Player unavailable · Retry</button> :
+        !previews.data ? <p>Loading previews…</p> : !song ? <p>No previews match. Try another genre or scene in Filters.</p> : null)}
       {label && <RecordCarousel at={at} position={shelf ? shelfIndex : external ? position : index} playing={player.playing}
         mode={selection?.kind ?? 'idle'} move={move} toggle={toggle} />}
     </>}
-    {((visible && (!shelf || label)) || selection || player.error) && <PlaybackHub isHook={isHook} player={player} item={label} toggle={toggle}
-      canLike={!!matched || selection?.kind === 'hook'}
-      subtitle={[isHook ? '15s hook' : 'Full track', metadata].filter(Boolean).join(' · ')}
+    {((visible && (!shelf || label)) || selection || player.error) && <PlaybackHub isPreview={isPreview} player={player} item={label} toggle={toggle}
+      canLike={!!label}
+      subtitle={[isPreview ? '20s preview' : 'Full track', metadata].filter(Boolean).join(' · ')}
       previous={allowSkip || (!shelf && position > 0) ? () => move(-1) : undefined}
       next={allowSkip || (!shelf && queue[position + 1]) ? () => move(1) : undefined}
       actions={<>
-        {matched && isHook && fullAllowed ? <button className="full-action" onClick={() => player.play(song, 'full',
-          items.map(item => ({ ...item, kind: 'hook' })), items.indexOf(song), true)}>Play full track</button> :
+        {label && isPreview && fullAllowed && !('fromCollection' in label && label.fromCollection) ? <button className="full-action"
+          onClick={() => player.play(label, 'full', queue, position, radio)}>Play full track</button> :
           label && (cents === 0 || cents === 25) && <button className="full-action" disabled={collected}
             onClick={() => collect({ releaseId: label.releaseId, title: matched ? song.releaseTitle ?? song.title : label.title, priceCents: cents })}>
-            {collected ? 'Collected' : cents ? 'Collect · ' + price(cents) : 'Collect'}
+            {collected ? 'Collected' : cents ? 'Collect · ' + price(cents) : 'Collect free'}
           </button>}
         {visible ? <>
           {!shelf && <button className="hub-filter" aria-label="Filters" title="Filters" onClick={() => showPanel(true)}>
@@ -152,7 +152,6 @@ export function MintPlayer({ player, collect, owned, revision, license, visible,
             <summary>{song.releaseType === 'ep' ? 'EP' : 'Album'} · {song.releaseTitle} · {releaseQueue.length} tracks</summary>
             {releaseQueue.map((track, position) => <button key={track.trackId} className="collection-track"
               aria-current={player.session?.trackId === track.trackId ? 'true' : undefined}
-              disabled={song.fullAccess === 'locked' && !owned.has(song.releaseId)}
               onClick={() => { panel.current?.close(); player.playQueue(releaseQueue, position); }}>
               {position + 1}. {track.title}
             </button>)}

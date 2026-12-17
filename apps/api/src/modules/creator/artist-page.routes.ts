@@ -8,7 +8,7 @@ export const artistPageRouter = Router();
 const physical = { type: 'announcement', body: { startsWith: 'Physical drop · ' }, mediaUrl: { startsWith: 'https://' } } as const;
 const merchFields = { id: true, body: true, mediaUrl: true } as const;
 const identity = { id: true, name: true, creatorProfile: { select: { displayName: true, city: true } } } as const;
-const recording = { select: { id: true, durationMs: true, hookStartMs: true, hookStatus: true } } as const;
+const recording = { select: { id: true, durationMs: true, previewStartMs: true } } as const;
 
 artistPageRouter.get('/artist-pages', ...member, async (req, res) => {
   const query = z.object(paging).strict().parse(req.query);
@@ -39,11 +39,16 @@ artistPageRouter.get('/artist-page', ...creator, async (req, res) => {
   const creatorId = actor(req);
   const db = await getPrisma();
   const releases = await db.release.findMany({ where: { creatorId, published: true }, orderBy: { publishedAt: 'desc' },
-    select: { id: true, title: true, showOnPage: true, hookTrackId: true, mediaAsset: recording,
+    select: { id: true, title: true, showOnPage: true, featuredTrackId: true, mediaAsset: recording,
       tracks: { orderBy: { trackNumber: 'asc' }, select: { id: true, title: true, mediaAsset: recording } } } });
   const posts = await db.post.findMany({ where: { creatorId, ...physical }, orderBy: { publishedAt: 'desc' },
     select: { ...merchFields, showOnPage: true } });
-  res.json({ releases, posts });
+  // These suggestions are private until the artist saves the public page.
+  const [defaults, page] = await Promise.all([
+    db.listenerProfile.findUnique({ where: { userId: creatorId }, select: { bio: true, photo: true, links: true } }),
+    db.artistPage.findUnique({ where: { creatorId }, select: { creatorId: true } }),
+  ]);
+  res.json({ releases, posts, defaults, hasPublicProfile: !!page });
 });
 
 artistPageRouter.put('/artist-page', ...creator, async (req, res) => {
@@ -72,8 +77,8 @@ artistPageRouter.patch('/artist-page', ...creator, async (req, res) => {
     ? await db.post.updateMany({ where: { creatorId, id: input.postId, ...physical }, data: { showOnPage: input.showOnPage } })
     : await db.release.updateMany({ where: { creatorId, id: input.releaseId, published: true,
       ...('trackId' in input ? { tracks: { some: { id: input.trackId, mediaAsset: {
-        creatorId, privateProof: false, hookStatus: 'ready', hookStorageKey: { not: null },
-      } } } } : {}) }, data: 'trackId' in input ? { hookTrackId: input.trackId } : { showOnPage: input.showOnPage } });
+        creatorId, privateProof: false, processingStatus: 'ready',
+      } } } } : {}) }, data: 'trackId' in input ? { featuredTrackId: input.trackId } : { showOnPage: input.showOnPage } });
   if (!result.count) throw new NotFoundError();
   res.json({ saved: true });
 });
@@ -82,13 +87,13 @@ artistPageRouter.get('/artist-page/songs', ...creator, async (req, res) => {
   const db = await getPrisma();
   const releases = await db.release.findMany({
     where: { creatorId: actor(req), published: true }, orderBy: { publishedAt: 'desc' },
-    select: { id: true, title: true, mediaAssetId: true, purchases: { select: { collectorId: true } }, _count: { select: { savedHooks: true, purchases: true, downloads: true } },
+    select: { id: true, title: true, mediaAssetId: true, purchases: { select: { collectorId: true } }, _count: { select: { likedSongs: true, purchases: true, downloads: true } },
       tracks: { orderBy: { trackNumber: 'asc' }, select: { id: true, title: true,
         gifts: { where: { claimedById: { not: null } }, select: { claimedById: true } }, _count: { select: { saves: true, downloads: true } } } } },
   });
   res.json({ songs: releases.flatMap(row => row.tracks.length ? row.tracks.map(track => ({
     id: track.id, title: track.title, release: row.title, saves: track._count.saves,
     collects: new Set([...row.purchases.map(p => p.collectorId), ...track.gifts.map(g => g.claimedById)]).size, downloads: track._count.downloads,
-  })) : row.mediaAssetId ? [{ id: row.id, title: row.title, release: '', saves: row._count.savedHooks,
+  })) : row.mediaAssetId ? [{ id: row.id, title: row.title, release: '', saves: row._count.likedSongs,
     collects: row._count.purchases, downloads: row._count.downloads }] : []) });
 });

@@ -20,7 +20,7 @@ export interface RecordPlayRequest {
   city?: string;
   countryCode?: string;
   sceneSlug?: string;
-  kind?: 'hook' | 'full';
+  kind?: 'preview' | 'full';
   eventType?: 'start' | 'progress' | 'complete' | 'expand' | 'skip';
   releaseId: string;
   source: 'collection' | 'discovery' | 'radio' | 'feed';

@@ -1,5 +1,6 @@
 'use client';
 
+import { MerchIcon } from './Merch';
 import { useRef, useState } from 'react';
 import { RedeemCode } from './Gifts';
 import { DeleteAccount } from './DeleteAccount';
@@ -37,18 +38,17 @@ function Edition({ item, checkout }: { item: OwnedEdition; checkout: Checkout })
   </article>;
 }
 
-export function Library({ player, checkout, revision, items, liked, setLiked }: Commerce & {
-  liked: boolean; setLiked: (value: boolean) => void; player: Player; items?: CollectionItem[] }) {
-  const owned = usePages<OwnedEdition>('market/editions/mine', revision);
-  const hooks = player.likes;
+export function Library({ owned, player, checkout, revision, items, liked, setLiked }: Commerce & {
+  owned: ReturnType<typeof usePages<OwnedEdition>>; liked: boolean; setLiked: (value: boolean) => void; player: Player; items?: CollectionItem[] }) {
+  const likes = player.likes;
   const dialog = useRef<HTMLDialogElement>(null);
   const [selected, setSelected] = useState<OwnedEdition>();
   const licenses = usePages<LicenseSummary>('sync/licenses', revision);
   return <>
-    <Status resource={owned} /><Status resource={hooks} />
-    <Collection liked={liked} setLiked={setLiked} items={[...(hooks.data?.items ?? []), ...(items ?? []), ...(owned.data?.items ?? [])]} player={player}
+    <Status resource={owned} /><Status resource={likes} />
+    <Collection liked={liked} setLiked={setLiked} items={[...(likes.data?.items ?? []), ...(items ?? []), ...(owned.data?.items ?? [])]} player={player}
       inspect={edition => { setSelected(edition); dialog.current?.showModal(); }}
-      remove={hook => player.like(hook.releaseId, false)} />
+      remove={song => player.like(song, false)} />
     <dialog ref={dialog} aria-label="Edition details" onClose={() => setSelected(undefined)}>
       <button onClick={() => dialog.current?.close()}>Close</button>
       {selected && <Edition item={selected} checkout={order => { dialog.current?.close(); checkout(order); }} />}
@@ -69,7 +69,7 @@ export function Market({ checkout, revision }: Commerce) {
     <Status resource={series} /><div className="alpha-grid">{series.data?.items.map(row => <article key={row.id}>
       <div className="alpha-edition">
         <MarketRecord tier={row.tier} />
-        <div><span className="alpha-badge">{row.tier === 'core' ? 'Core' : 'Discoverer'}</span>
+        <div><span className="alpha-badge">{row.tier === 'core' ? 'Core' : 'Discovery'}</span>
           <h2>{row.title}</h2><small>{row.available} of {row.supply} left</small></div>
       </div><p>{row.perks.join(' · ')}</p>
       <button disabled={!row.available} onClick={() => checkout({ title: row.title, body: { expectedPriceCents: row.primaryPriceCents }, cents: row.primaryPriceCents,
@@ -80,7 +80,7 @@ export function Market({ checkout, revision }: Commerce) {
     <h2>Merch & physical drops</h2><Status resource={feed} />
     {physical?.length === 0 && <p>No recent drops. Follow artists in Discover to see their merch and physical releases here.</p>}
     {physical?.map(post => <article key={post.id}>
-      <small>{post.creatorName}</small><p>{post.body}</p>
+      <MerchIcon body={post.body} /><small>{post.creatorName}</small><p>{post.body}</p>
       {post.mediaUrl?.startsWith('https://') && <a href={post.mediaUrl} target="_blank" rel="noopener noreferrer">Visit external shop ↗</a>}
     </article>)}</>;
 }
@@ -123,7 +123,7 @@ export function Account({ children, context, reload, refresh, checkout, revision
             {!subscription.cancelAtPeriodEnd && <button onClick={() => checkout({ title: 'Stop renewal', details: 'Your current paid period stays active.', path: 'supporter/cancel', body: {}, cents: 0 })}>Cancel renewal</button>}
           </>}</>}
       </details>
-      {!access.both && <button className="primary" onClick={plans}>Join Creators Pass · {price(access.upgradeCents)}</button>}
+      {!access.both && <button className="primary" onClick={plans}>Join Mint Creator · {price(access.upgradeCents)}</button>}
       <button onClick={plans}>View plans</button>
     </article>
     <article><small>{context.fixture ? 'Demo account' : context.cohort}</small><h2>Alpha feedback</h2>
@@ -169,7 +169,7 @@ export function Artist({ fixture, revision, pro, plans }: { fixture: boolean; re
       {earnings.data && <><h2>{formatUsdMicros(earnings.data.netMicros)}</h2>{Object.entries(earnings.data.byChannel).map(([key, amount]) =>
         <p key={key}>{key.replaceAll('_', ' ')} · {formatUsdMicros(amount!)}</p>)}</>}</article>
     <article><small>Listener demand</small>{pro ? <Status resource={demand} /> : <><p>See which cities are listening with Mint Artist.</p><button onClick={plans}>View plans</button></>}
-      {demand.data && <><h2>{demand.data.conversions} / {demand.data.hookStarts} hooks expanded</h2>
+      {demand.data && <><h2>{demand.data.conversions} / {demand.data.previewStarts} previews converted to full plays</h2>
         {demand.data.cities.map(row => <p key={row.countryCode + row.city}>{row.city}, {row.countryCode} · {row.listeners} listeners</p>)}<p>Cities with fewer than five listeners are hidden.</p></>}</article>
     <article><small>Human verification</small><Status resource={verification} /><h2>{verification.data?.verification?.status ?? 'Not submitted'}</h2>
       {verification.data && !['approved','pending'].includes(verification.data.verification?.status ?? '') && <form onSubmit={async event => {

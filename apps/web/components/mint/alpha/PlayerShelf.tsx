@@ -21,14 +21,14 @@ export function ListeningHistory({ player }: { player: Player }) {
   return <>
     <h2>Listening history</h2>
     {history.error ? <button onClick={history.retry}>Retry listening history</button> :
-      !history.data ? <p>Loading history…</p> : !rows.length ? <p>Play a hook or a full track to see it here.</p> :
+      !history.data ? <p>Loading history…</p> : !rows.length ? <p>Play a full song to see it here.</p> :
         <div className="mint-results">{rows.slice(0, count).map((row, index) => {
           const current = player.session?.sessionId === row.id;
           return <button key={row.id} aria-current={current || undefined}
             onClick={() => current ? player.toggle() : player.playQueue(rows, index)}>
             <span className="collection-art"><CoverArt releaseId={row.releaseId} coverUrl={row.coverUrl} /></span>
             <span><strong>{row.title.replace(row.artist + ' — ', '')}</strong>{row.artist}
-              <span>{row.kind === 'hook' ? '15s hook' : 'Full track'} · <time dateTime={row.createdAt}>
+              <span>{row.kind === 'full' ? 'Full track' : 'Preview available'} · <time dateTime={row.createdAt}>
                 {new Date(row.createdAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}
               </time></span>
             </span>

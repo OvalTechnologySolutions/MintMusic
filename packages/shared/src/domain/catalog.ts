@@ -13,7 +13,7 @@ export interface CreateReleaseRequest extends Partial<Record<ProviderKey, string
   offerType?: 'standard' | 'micro_drop';
   tempoBpm?: number;
   moodTags?: string[];
-  streamPolicy?: 'owned' | 'public_full' | 'hook_only';
+  streamPolicy?: 'owned' | 'public_full' | 'preview_only';
   sceneSlug?: string;
   type: ReleaseType;
   title: string;
@@ -25,7 +25,7 @@ export interface CreateReleaseRequest extends Partial<Record<ProviderKey, string
   /** Primary asset for single / music_video / visualizer */
   mediaAssetId?: string;
   coverUrl?: string;
-  hookTrackNumber?: number;
+  featuredTrackNumber?: number;
   tracks?: CreateTrackRequest[];
 }
 

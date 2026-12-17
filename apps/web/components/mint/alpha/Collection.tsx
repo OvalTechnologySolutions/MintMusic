@@ -5,8 +5,8 @@ import { replacePageOption } from './client';
 import { useRef, useState } from 'react';
 import { CoverArt } from '../player/CoverArt';
 import { ReleaseExtras } from './ReleaseExtras';
-import type { CollectionItem, EditionDto, EditionTier, SavedHook } from '@mintmusic/shared';
-import { VinylRecord } from '../player/VinylRecord';
+import type { CollectionItem, EditionDto, EditionTier, LikedSong } from '@mintmusic/shared';
+import Image from 'next/image';
 import type { Player, QueueTrack } from './Player';
 
 export type OwnedEdition = EditionDto & {
@@ -19,22 +19,21 @@ export type OwnedEdition = EditionDto & {
 
 export function MarketRecord({ tier, responsive = false }: { tier: EditionTier; responsive?: boolean }) {
   return <div className="alpha-vinyl" aria-hidden="true">
-    <VinylRecord size={86} style={responsive ? { width: '100%', height: '100%' } : undefined} artwork={tier === 'core'
-      ? { from: '#f8e1a7', to: '#c9a55c' }
-      : { from: '#baffdb', to: '#7fc7a5' }} />
+    <Image unoptimized src={tier === 'core' ? '/brand/gold-badge.png' : '/brand/chrome-badge.png'}
+      alt="" width={94} height={94} style={responsive ? { width: '100%', height: '100%' } : undefined} />
   </div>;
 }
 
-type Recording = CollectionItem | SavedHook;
+type Recording = CollectionItem | LikedSong;
 type Collectible = Recording | OwnedEdition;
 const layouts = ['Grid', 'Gallery', 'List'] as const;
 
 export function tracksFor(item: Recording): QueueTrack[] {
-  const base = { fromCollection: true, releaseId: item.releaseId, artist: item.creatorName, coverUrl: item.coverUrl };
+  const base = { fromCollection: true, priceCents: item.priceCents, releaseId: item.releaseId, artist: item.creatorName, coverUrl: item.coverUrl };
   if (item.tracks?.length) {
     return item.tracks.map(track => ({ ...base, title: track.title, trackId: track.id, kind: 'full' }));
   }
-  return [{ ...base, title: item.title, trackId: item.trackId, kind: item.type === 'hook' ? 'hook' : 'full' }];
+  return [{ ...base, title: item.title, trackId: item.trackId, kind: item.type === 'preview' ? 'preview' : 'full' }];
 }
 
 export function Collection({ items: all, player, inspect, remove, liked, setLiked }: {
@@ -42,7 +41,7 @@ export function Collection({ items: all, player, inspect, remove, liked, setLike
   items: Collectible[];
   player: Player;
   inspect: (edition: OwnedEdition) => void;
-  remove: (hook: SavedHook) => void;
+  remove: (preview: LikedSong) => void;
 }) {
   const items = all.filter(item => ('savedAt' in item) === liked);
   const params = useSearchParams();
@@ -70,23 +69,23 @@ export function Collection({ items: all, player, inspect, remove, liked, setLike
         <button aria-pressed={!liked} onClick={() => setLiked(false)}>Owned</button>
         <button aria-pressed={liked} onClick={() => setLiked(true)}>Liked</button>
       </div>
-      <small>{items.length} {items.length === 1 ? 'collectible' : 'collectibles'}</small>
+      <small>{items.length} {liked ? (items.length === 1 ? 'liked song' : 'liked songs') : (items.length === 1 ? 'collectible' : 'collectibles')}</small>
       {queue.length > 0 && <button onClick={() => player.playQueue(queue, 0)}>▶ Play all</button>}
       {layout === 'Gallery' && items.length > 1 && <>
         <button aria-label="Previous artwork" onClick={() => scroll(-1)}>←</button>
         <button aria-label="Next artwork" onClick={() => scroll(1)}>→</button>
       </>}
     </div>
-    {!items.length && <p>{liked ? 'Like a hook in Mint Player to find it here.' : 'Your music and limited editions will appear here.'}</p>}
+    {!items.length && <p>{liked ? 'Like a song in Mint Player to find it here.' : 'Your music and limited editions will appear here.'}</p>}
     <div className={'collection-shelf shelf-' + layout} key={layout + liked} ref={shelf}>
       {items.map(item => {
         const edition = 'seriesId' in item;
         const hasTracks = !edition && !!item.tracks?.length;
-        const kind = edition ? 'Item' : item.type === 'hook' ? 'Hook' : item.type === 'ep' ? 'EP' : hasTracks ? 'Album' : 'Song';
+        const kind = edition ? 'Item' : item.type === 'preview' ? 'Liked · 20s preview' : item.type === 'ep' ? 'EP' : hasTracks ? 'Album' : 'Song';
         const added = edition ? item.acquiredAt : 'savedAt' in item ? item.savedAt : item.purchasedAt;
         const title = edition ? item.title : item.title.replace(item.creatorName + ' — ', '');
         const start = edition ? -1 : queue.findIndex(track =>
-          track.releaseId === item.releaseId && (!item.trackId || item.trackId === track.trackId) && track.kind === (item.type === 'hook' ? 'hook' : 'full'));
+          track.releaseId === item.releaseId && (!item.trackId || item.trackId === track.trackId) && track.kind === (item.type === 'preview' ? 'preview' : 'full'));
         const current = !edition && item.releaseId === player.session?.releaseId && (!item.trackId || item.trackId === player.session.trackId) && queue[start]?.kind === player.session.kind;
         return <div className="collection-piece" key={edition ? item.id : kind + item.releaseId + (item.trackId ?? '')}>
           <button className="collection-tile" aria-label={(edition ? 'Inspect ' : hasTracks ? 'Open tracklist for ' : 'Play ') + title}
@@ -113,7 +112,7 @@ export function Collection({ items: all, player, inspect, remove, liked, setLike
             {added && <p>Date added · <time dateTime={added}>{new Date(added).toLocaleDateString(undefined, { dateStyle: 'medium' })}</time></p>}
             {edition ? <p>Limited edition #{item.serialNumber} / {item.supply}</p> : <>
               {item.gifted && <p>Gifted to you</p>}
-              {'savedAt' in item ? <button disabled={player.saving} onClick={() => remove(item)}>Unlike hook</button> :
+              {'savedAt' in item ? <button disabled={player.saving} onClick={() => remove(item)}>Unlike song</button> :
                 hasTracks ? item.tracks!.map(track => <Download key={track.id} id={item.releaseId} track={track} />) :
                 <Download id={item.releaseId} track={item.trackId ? { id: item.trackId, title: item.title } : undefined} />}
               <ReleaseExtras media={item} stop={player.stop} />

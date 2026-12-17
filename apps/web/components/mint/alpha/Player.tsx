@@ -1,12 +1,12 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { PlaybackTokenResponse, SavedHook } from '@mintmusic/shared';
+import type { PlaybackTokenResponse, LikedSong } from '@mintmusic/shared';
 import { api, useData } from './client';
 
 export type Selection = { fromCollection?: boolean; priceCents?: number; releaseId: string; title: string; trackId?: string | null; artist?: string; coverUrl?: string | null };
-export type QueueTrack = Selection & { kind: 'hook' | 'full' };
-type Session = Selection & PlaybackTokenResponse & { kind: 'hook' | 'full' };
+export type QueueTrack = Selection & { kind: 'preview' | 'full' };
+type Session = Selection & PlaybackTokenResponse & { kind: 'preview' | 'full' };
 
 export function usePlayer(collector = true) {
   const audio = useRef<HTMLAudioElement>(null);
@@ -25,22 +25,24 @@ export function usePlayer(collector = true) {
   const [radio, setRadio] = useState(false);
   const [elapsed, setElapsed] = useState(0);
   const [duration, setDuration] = useState(0);
-  const [waiting, setWaiting] = useState(false);
+  const [countdown, setCountdown] = useState(0);
+  const waiting = countdown > 0;
+  const [repeat, setRepeat] = useState(false);
   const timer = useRef<number | undefined>(undefined);
-  const likes = useData<{ items: SavedHook[] }>(collector ? 'collection/hooks' : null);
+  const likes = useData<{ items: LikedSong[] }>(collector ? 'collection/likes' : null);
   const [saving, setSaving] = useState(false);
-  async function like(releaseId: string, liked: boolean) {
+  async function like({ releaseId, trackId }: Selection, liked: boolean) {
     if (saving) return;
     setSaving(true);
     try {
-      await api('collection/hooks/' + releaseId, {}, { method: liked ? 'PUT' : 'DELETE' });
+      await api('collection/likes/' + releaseId + (trackId ? '?trackId=' + encodeURIComponent(trackId) : ''), {}, { method: liked ? 'PUT' : 'DELETE' });
       likes.retry();
     } catch (reason) { setError((reason as Error).message); }
     finally { setSaving(false); }
   }
   const cancelAdvance = useCallback(() => {
     window.clearTimeout(timer.current);
-    setWaiting(false);
+    setCountdown(0);
   }, []);
   const report = useCallback(() => {
     const current = active.current;
@@ -49,7 +51,7 @@ export function usePlayer(collector = true) {
     last.current = cumulativeMs;
     void api<{ acceptedMs: number }>('collection/plays', { sessionId: current.sessionId, eventId: crypto.randomUUID(), cumulativeMs }, { keepalive: true })
       .then(({ acceptedMs }) => {
-        if (acceptedMs > 0 && reported.current !== current.sessionId) {
+        if (current.kind === 'full' && acceptedMs > 0 && reported.current !== current.sessionId) {
           reported.current = current.sessionId;
           setHistoryRevision(value => value + 1);
         }
@@ -89,7 +91,7 @@ export function usePlayer(collector = true) {
   }, [report]);
   const play = useCallback(async (song: Selection, kind: Session['kind'], tracks: QueueTrack[] = [], index = 0, loop = false) => {
     const previous = active.current;
-    const parentHookSessionId = kind === 'full' && previous?.kind === 'hook' && previous.releaseId === song.releaseId
+    const parentPreviewSessionId = kind === 'full' && previous?.kind === 'preview' && previous.releaseId === song.releaseId
       && previous.trackId === song.trackId ? previous.sessionId : undefined;
     stop();
     setSelection({ ...song, kind });
@@ -101,7 +103,7 @@ export function usePlayer(collector = true) {
     pending.current = controller;
     try {
       const result = await api<PlaybackTokenResponse>('playback/sessions', {
-        releaseId: song.releaseId, trackId: song.trackId, kind, parentHookSessionId,
+        releaseId: song.releaseId, trackId: song.trackId, kind, parentPreviewSessionId,
       }, { signal: controller.signal });
       if (controller.signal.aborted || !audio.current || sequence.current !== token) return;
       const next = { ...song, ...result, kind };
@@ -159,7 +161,14 @@ export function usePlayer(collector = true) {
       setElapsed(seconds);
     }
   }
-  const player = <audio ref={audio} playsInline preload="auto"
+  function toggleRepeat() {
+    if (waiting) {
+      cancelAdvance();
+      void audio.current?.play().catch(() => setError('Tap play to resume.'));
+    }
+    setRepeat(value => !value);
+  }
+  const player = <audio loop={repeat} ref={audio} playsInline preload="auto"
     onLoadedMetadata={event => setDuration(event.currentTarget.duration)}
     onTimeUpdate={event => setElapsed(event.currentTarget.currentTime)}
     onPlaying={() => { cancelAdvance(); setPlaying(true); setError(''); }}
@@ -167,14 +176,21 @@ export function usePlayer(collector = true) {
       if (!session || active.current !== session) return;
       report();
       setPlaying(false);
-      if (session.kind === 'hook' && (radio || queue[position + 1]?.kind === 'hook')) {
-        setWaiting(true);
-        timer.current = window.setTimeout(() => playQueue(queue, position + 1, radio), 3000);
+      if (session.kind === 'preview' && (radio || queue[position + 1])) {
+        const deadline = Date.now() + 3000;
+        const tick = () => {
+          if (active.current !== session) return;
+          const remaining = deadline - Date.now();
+          if (remaining <= 0) { playQueue(queue, position + 1, radio); return; }
+          setCountdown(Math.ceil(remaining / 1000));
+          timer.current = window.setTimeout(tick, Math.min(1000, remaining));
+        };
+        tick();
       } else if (!radio) playQueue(queue, position + 1);
     }}
     onError={() => { if (active.current) setError('Audio unavailable. Try starting the track again.'); }} />;
   return { player, historyRevision, session, playing, play, playQueue, stop, queue, position, selection, toggle, seek, radio,
-    elapsed, duration, waiting, error, likes, like, saving };
+    elapsed, duration, waiting, countdown, repeat, toggleRepeat, error, likes, like, saving };
 }
 export function wrap(index: number, length: number) {
   return length ? ((index % length) + length) % length : 0;

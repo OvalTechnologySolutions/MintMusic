@@ -101,7 +101,7 @@ model User {
   songGifts SongGift[]
   artistPage ArtistPage?
   listenerProfile ListenerProfile?
-  savedHooks SavedHook[]
+  likedSongs LikedSong[]
   memberships       SceneMembership[]      @relation("SceneMembership_user")
   splits            ReleaseSplit[]         @relation("ReleaseSplit_beneficiary")
   verifications     HumanVerification[]    @relation("HumanVerification_creator")
@@ -209,12 +209,7 @@ model CreatorProfile {
 }
 
 model MediaAsset {
-  hookStorageKey String?                @map("hook_storage_key")
-  hookStartMs    Int?                   @map("hook_start_ms")
-  hookEndMs      Int?                   @map("hook_end_ms")
-  hookStatus     MediaProcessingStatus? @map("hook_status")
-  hookError      String?                @map("hook_error")
-  hookRevision   Int                    @default(0) @map("hook_revision")
+  previewStartMs Int @default(0) @map("preview_start_ms")
   isDemo         Boolean                @default(false) @map("is_demo")
   privateProof   Boolean                @default(false) @map("private_proof")
   proofs         HumanVerification[]    @relation("HumanVerification_proofAsset")
@@ -252,7 +247,7 @@ model Release {
   gifts SongGift[]
   downloads SongDownload[]
   showOnPage Boolean @default(true) @map("show_on_page")
-  savedHooks SavedHook[]
+  likedSongs LikedSong[]
   tempoBpm         Int?               @map("tempo_bpm")
   moodTags         String[]           @default([]) @map("mood_tags")
   freshnessTier    FreshnessTier      @default(new_release) @map("freshness_tier")
@@ -262,10 +257,10 @@ model Release {
   rightsVersion    String?            @map("rights_version")
   syncEnabled      Boolean            @default(false) @map("sync_enabled")
   syncTiers        SyncTier[]         @default([]) @map("sync_tiers")
-  hookTrackId      String?            @map("hook_track_id")
+  featuredTrackId      String?            @map("hook_track_id")
   sceneSlug        String?            @map("scene_slug")
   scene            Scene?             @relation("Release_scene", fields: [sceneSlug], references: [slug], onDelete: Restrict)
-  hookTrack        Track?             @relation("Release_hookTrack", fields: [hookTrackId], references: [id], onDelete: Restrict)
+  featuredTrack        Track?             @relation("Release_featuredTrack", fields: [featuredTrackId], references: [id], onDelete: Restrict)
   splits           ReleaseSplit[]     @relation("ReleaseSplit_release")
   licenses         MicroSyncLicense[] @relation("MicroSyncLicense_release")
   series           CollectorSeries[]  @relation("CollectorSeries_release")
@@ -310,8 +305,8 @@ model Release {
 model Track {
   gifts SongGift[]
   downloads SongDownload[]
-  saves SavedHook[]
-  hookReleases Release[]          @relation("Release_hookTrack")
+  saves LikedSong[]
+  featuredReleases Release[]          @relation("Release_featuredTrack")
   licenses     MicroSyncLicense[] @relation("MicroSyncLicense_track")
 
   id           String @id @default(cuid())
@@ -360,7 +355,7 @@ model Follow {
   @@map("follows")
 }
 
-model SavedHook {
+model LikedSong {
   trackId String? @map("track_id")
   track Track? @relation(fields: [trackId], references: [id], onDelete: SetNull)
   userId    String   @map("user_id")
@@ -369,7 +364,8 @@ model SavedHook {
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   release   Release  @relation(fields: [releaseId], references: [id], onDelete: Cascade)
 
-  @@id([userId, releaseId])
+  songKey String @default("") @map("song_key")
+  @@id([userId, releaseId, songKey])
   @@map("saved_hooks")
 }
 
@@ -511,7 +507,7 @@ model PlaybackSession {
   lastReportedMs      Int          @default(0) @map("last_reported_ms")
   lastReportedAt      DateTime?    @map("last_reported_at")
   deviceHash          String?      @map("device_hash")
-  parentHookSessionId String?      @map("parent_hook_session_id")
+  parentPreviewSessionId String?      @map("parent_hook_session_id")
   closedAt            DateTime?    @map("closed_at")
   durationMs          Int?         @map("duration_ms")
   events              PlayEvent[]  @relation("PlayEvent_session")
@@ -528,7 +524,7 @@ model PlaybackSession {
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  @@unique([parentHookSessionId])
+  @@unique([parentPreviewSessionId])
   @@index([userId, kind, createdAt])
   @@index([tokenHash])
   @@index([userId, releaseId])
@@ -581,11 +577,11 @@ enum ReleaseOfferType {
 enum StreamPolicy {
   owned
   public_full
-  hook_only
+  preview_only @map("hook_only")
 }
 
 enum PlaybackKind {
-  hook
+  preview @map("hook")
   full
 }
 

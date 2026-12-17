@@ -88,56 +88,54 @@ collectionRouter.get(
   })
 );
 
-const availableHook = {
-  published: true,
-  creator: { creatorStatus: 'approved' },
-  OR: [
-    { mediaAsset: { hookStatus: 'ready', privateProof: false } },
-    { hookTrack: { mediaAsset: { hookStatus: 'ready', privateProof: false } } },
-  ],
-} satisfies Prisma.ReleaseWhereInput;
-
-// Use one row per listening session, not one per progress report.
+// Rank distinct recordings before limiting so repeated sessions cannot crowd out other songs.
 collectionRouter.get('/history', ...member, async (req, res) => {
   const db = await getPrisma();
   const userId = actor(req);
-  const sessions = await db.playbackSession.findMany({
-    where: { userId, lastReportedMs: { gt: 0 } },
-    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 30,
-    select: { id: true, createdAt: true, releaseId: true, trackId: true, kind: true },
-  });
+  const sessions = await db.$queryRaw<{ id: string; releaseId: string; trackId: string | null; createdAt: Date; kind: 'full' }[]>`
+    SELECT id, release_id AS "releaseId", track_id AS "trackId", created_at AS "createdAt", kind
+    FROM (SELECT DISTINCT ON (media_asset_id) * FROM playback_sessions
+          WHERE user_id = ${userId} AND kind = 'full' AND last_reported_ms > 0 AND media_asset_id IS NOT NULL
+          ORDER BY media_asset_id, created_at DESC, id DESC) recent
+    ORDER BY created_at DESC, id DESC LIMIT 30`;
   const releases = await db.release.findMany({
     where: { id: { in: sessions.map(row => row.releaseId) },
       OR: [{ published: true, creator: { creatorStatus: 'approved' } }, { purchases: { some: { collectorId: userId } } }] },
-    select: { id: true, title: true, coverUrl: true, priceCents: true, published: true, hookTrackId: true,
+    select: { id: true, title: true, coverUrl: true, priceCents: true, creatorId: true,
+      purchases: { where: { collectorId: userId }, select: { id: true } },
+      gifts: { where: { claimedById: userId }, select: { trackId: true } },
       creator: { select: { name: true, creatorProfile: { select: { displayName: true } } } },
       tracks: { select: { id: true, title: true } } },
   });
   const catalog = new Map(releases.map(row => [row.id, row]));
   const items = sessions.flatMap(session => {
     const release = catalog.get(session.releaseId);
-    if (!release || (session.kind === 'hook' && (!release.published || session.trackId !== release.hookTrackId))) return [];
+    if (!release) return [];
     const track = release.tracks.find(row => row.id === session.trackId);
     if (session.trackId && !track) return [];
-    return [{ ...session, title: track?.title ?? release.title, coverUrl: release.coverUrl, priceCents: release.priceCents,
+    // A previously public play may predate the collection requirement.
+    const full = release.creatorId === userId || release.purchases.length || release.gifts.some(gift => gift.trackId === session.trackId);
+    return [{ ...session, kind: full ? 'full' : 'preview', title: track?.title ?? release.title, coverUrl: release.coverUrl, priceCents: release.priceCents,
       artist: release.creator.creatorProfile?.displayName ?? release.creator.name }];
   });
   res.json({ items });
 });
 
-collectionRouter.get('/hooks', async (req: AuthedRequest, res) => {
-  const db = await getPrisma();
-  const saved = await db.savedHook.findMany({
-    where: { userId: req.userId!, release: availableHook },
+const playableSong = { processingStatus: 'ready', privateProof: false, durationMs: { gt: 0 } } satisfies Prisma.MediaAssetWhereInput;
+const visibleSong = { published: true, rightsAttestedAt: { not: null }, creator: { creatorStatus: 'approved' } } satisfies Prisma.ReleaseWhereInput;
+
+collectionRouter.get('/likes', async (req, res) => {
+  const saved = await (await getPrisma()).likedSong.findMany({
+    where: { userId: actor(req), release: visibleSong, OR: [
+      { trackId: null, release: { mediaAsset: playableSong } }, { track: { mediaAsset: playableSong } },
+    ] },
     orderBy: { savedAt: 'desc' },
-    include: { release: { include: {
-      hookTrack: { select: { title: true } },
+    include: { track: { select: { title: true } }, release: { include: {
       creator: { select: { name: true, creatorProfile: { select: { displayName: true } } } },
     } } },
   });
-  res.json({ items: saved.map(({ release, savedAt }) => ({
-    releaseId: release.id, trackId: release.hookTrackId, type: 'hook',
-    title: release.hookTrack?.title ?? release.title, coverUrl: release.coverUrl,
+  res.json({ items: saved.map(({ release, track, trackId, savedAt }) => ({
+    releaseId: release.id, trackId, type: 'preview', title: track?.title ?? release.title, coverUrl: release.coverUrl,
     videoUrl: release.videoUrl, youtubeUrl: release.youtubeUrl, spotifyUrl: release.spotifyUrl,
     soundcloudUrl: release.soundcloudUrl, appleMusicUrl: release.appleMusicUrl,
     creatorName: release.creator.creatorProfile?.displayName ?? release.creator.name,
@@ -145,21 +143,22 @@ collectionRouter.get('/hooks', async (req: AuthedRequest, res) => {
   })) });
 });
 
-collectionRouter.put('/hooks/:id', async (req: AuthedRequest, res) => {
+collectionRouter.put('/likes/:id', async (req, res) => {
   const db = await getPrisma();
-  const releaseId = routeParam(req.params.id);
-  const userId = req.userId!;
-  const release = await db.release.findFirst({ where: { id: releaseId, ...availableHook }, select: { id: true, hookTrackId: true } });
-  if (!release) throw new NotFoundError('Hook unavailable');
-  await db.savedHook.upsert({
-    where: { userId_releaseId: { userId, releaseId } }, update: {}, create: { userId, releaseId, trackId: release.hookTrackId },
-  });
+  const releaseId = id.parse(req.params.id);
+  const trackId = id.optional().parse(req.query.trackId);
+  const release = await db.release.findFirst({ where: { id: releaseId, ...visibleSong,
+    ...(trackId ? { tracks: { some: { id: trackId, mediaAsset: playableSong } } } : { mediaAsset: playableSong }) },
+    select: { id: true } });
+  if (!release) throw new NotFoundError('Song unavailable');
+  const key = { userId: actor(req), releaseId, songKey: trackId ?? '' };
+  await db.likedSong.upsert({ where: { userId_releaseId_songKey: key }, update: {}, create: { ...key, trackId } });
   res.json({ saved: true });
 });
 
-collectionRouter.delete('/hooks/:id', async (req: AuthedRequest, res) => {
-  const db = await getPrisma();
-  await db.savedHook.deleteMany({ where: { userId: req.userId!, releaseId: routeParam(req.params.id) } });
+collectionRouter.delete('/likes/:id', async (req, res) => {
+  await (await getPrisma()).likedSong.deleteMany({ where: { userId: actor(req), releaseId: id.parse(req.params.id),
+    songKey: id.optional().parse(req.query.trackId) ?? '' } });
   res.json({ saved: false });
 });
 

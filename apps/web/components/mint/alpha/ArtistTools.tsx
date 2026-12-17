@@ -1,5 +1,6 @@
 'use client';
 
+import { MerchFormats, MerchIcon } from './Merch';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import Image from 'next/image';
 import { mediaProviders, providerKeys, validMediaLink, uploadLimits, localAudioLimit, TERMS_VERSION,
@@ -53,20 +54,20 @@ export function ArtistAccess({ user, refresh }: { user: User; refresh: () => voi
   </article>;
 }
 
-export async function waitForMedia(asset: string, field: 'processingStatus' | 'hookStatus') {
+async function waitForMedia(asset: string) {
   for (let attempt = 0; attempt < 60; attempt++) {
     const status = await api<MediaStatusResponse>('alpha/media/' + asset + '/status');
-    if (status[field] === 'ready') return;
-    if (status[field] === 'failed') throw new Error('Processing failed. Check the recording and try again.');
+    if (status.processingStatus === 'ready') return;
+    if (status.processingStatus === 'failed') throw new Error('Processing failed. Check the recording and try again.');
     await new Promise(resolve => setTimeout(resolve, 2000));
   }
   throw new Error('Processing timed out. Check your media worker before retrying.');
 }
 
-async function prepareTrack(file: File, startMs: number | undefined, fixture: boolean) {
+async function prepareTrack(file: File, startMs: number, fixture: boolean) {
   const mimeType = /\.wav$/i.test(file.name) ? 'audio/wav' : 'audio/mpeg';
   if (fixture) {
-    const query = startMs === undefined ? '' : '?startMs=' + startMs;
+    const query = '?startMs=' + startMs;
     const response = await fetch('/api/alpha/media/local-audio' + query, {
       method: 'PUT', body: file, headers: { 'Content-Type': mimeType },
     });
@@ -81,10 +82,8 @@ async function prepareTrack(file: File, startMs: number | undefined, fixture: bo
   if (!upload.ok) throw new Error('Upload failed. Try again.');
   const asset = intent.mediaAssetId;
   await api('alpha/media/' + asset + '/complete', {});
-  await waitForMedia(asset, 'processingStatus');
-  if (startMs === undefined) return asset;
-  await api('alpha/media/' + asset + '/hook', { startMs, endMs: startMs + 15000 }, { method: 'PUT' });
-  await waitForMedia(asset, 'hookStatus');
+  await waitForMedia(asset);
+  await api('alpha/media/' + asset + '/preview', { startMs }, { method: 'PUT' });
   return asset;
 }
 
@@ -134,11 +133,12 @@ type DraftTrack = { id: string; title: string; file?: File };
 const formats = { single: 'Single', ep: 'EP', album: 'Album' } as const;
 
 export function SongDrop({ fixture }: { fixture: boolean }) {
+  const verification = useData<{ verification: { status: string } | null }>('verification/me');
   const [draft, setDraft] = useState(0);
   const [format, setFormat] = useState<keyof typeof formats>('single');
   const [tracks, setTracks] = useState<DraftTrack[]>([]);
   const [featured, setFeatured] = useState('');
-  const prepared = useRef(new WeakMap<File, { startMs?: number; asset: string }>());
+  const prepared = useRef(new WeakMap<File, { startMs: number; asset: string }>());
   const multiple = format !== 'single';
   const lead = tracks.find(track => track.id === featured) ?? tracks[0];
   const scenes = useData<Page<SceneSummary>>('scenes?limit=50');
@@ -185,7 +185,7 @@ export function SongDrop({ fixture }: { fixture: boolean }) {
       for (const [index, track] of tracks.entries()) {
         let mediaAssetId = track.id;
         if (track.file) {
-          const startMs = track === lead ? Math.round(Number(data.get('start')) * 1000) : undefined;
+          const startMs = Math.round(Number(data.get('start-' + track.id)) * 1000);
           const ready = prepared.current.get(track.file);
           if (ready && ready.startMs === startMs) mediaAssetId = ready.asset;
           else {
@@ -200,10 +200,10 @@ export function SongDrop({ fixture }: { fixture: boolean }) {
       }
       const { release } = await api<{ release: Release }>('alpha/releases', {
         title: data.get('title'), type: format, sceneSlug: data.get('scene'),
-        ...(multiple ? { tracks: recordings, hookTrackNumber: tracks.indexOf(lead) + 1 } : { mediaAssetId: recordings[0].mediaAssetId }),
+        ...(multiple ? { tracks: recordings, featuredTrackNumber: tracks.indexOf(lead) + 1 } : { mediaAssetId: recordings[0].mediaAssetId }),
         ...links,
         genreTags: scenes.data?.items.filter(scene => scene.slug === data.get('scene')).map(scene => scene.genre),
-        priceCents: 0, streamPolicy: 'public_full',
+        priceCents: Number(data.get('price') ?? 0), streamPolicy: 'public_full',
       });
       const path = 'alpha/releases/' + release.id;
       for (const kind of ['cover', 'video'] as const) {
@@ -232,11 +232,14 @@ export function SongDrop({ fixture }: { fixture: boolean }) {
             onClick={() => { setFormat(value); setNotice(''); }}>{formats[value]}</button>)}
       </div>
       <label>{multiple ? formats[format] : 'Song'} title<input name="title" required maxLength={160} /></label>
+      {verification.data?.verification?.status === 'approved' ? <label>Collect full release
+        <select name="price" defaultValue="25"><option value="25">$0.25</option><option value="0">Free</option></select>
+      </label> : <p>Free to collect. Artist verification unlocks paid releases.</p>}
       <MediaInput kind="cover" />
       <label>Scene<select name="scene" required><option value="">Choose a scene</option>
         {scenes.data?.items.map(scene => <option key={scene.slug} value={scene.slug}>{scene.name}</option>)}</select></label>
       <h2>{multiple ? 'Tracklist' : 'Recording'}</h2>
-      {multiple && <p>Select multiple MP3 or WAV files or add them individually. Choose one track for the Discover preview.</p>}
+      {multiple && <p>Select multiple MP3 or WAV files or add them individually. Choose which song plays first in Fresh Finds.</p>}
       {(multiple || !tracks.length) && <>
         <label>{multiple ? 'Add tracks' : 'Upload MP3 or WAV'}
           <input type="file" multiple={multiple} accept=".wav,.mp3" onChange={event => {
@@ -256,12 +259,14 @@ export function SongDrop({ fixture }: { fixture: boolean }) {
       </>}
       {tracks.map((track, index) => <div className="drop-track" key={track.id}>
         <small>{index + 1} · {track.file?.name ?? track.title}</small>
+        {track.file && <label>20-second preview starts at (seconds)
+          <input name={'start-' + track.id} type="number" required min="0" step="0.001" defaultValue="0" /></label>}
         {multiple && <label>Track title<input required maxLength={160} value={track.title} onChange={event => {
           setTracks(tracks.map(row => row === track ? { ...row, title: event.target.value } : row));
         }} /></label>}
         <div className="alpha-row">
           {multiple && <>
-            <label><input type="radio" checked={track === lead} name="featured" onChange={() => setFeatured(track.id)} /> Discover preview</label>
+            <label><input type="radio" checked={track === lead} name="featured" onChange={() => setFeatured(track.id)} /> Feature first</label>
             <button type="button" aria-label={'Move track ' + (index + 1) + ' up'} disabled={!index} onClick={() => move(index, -1)}>↑</button>
             <button type="button" aria-label={'Move track ' + (index + 1) + ' down'} disabled={index === tracks.length - 1} onClick={() => move(index, 1)}>↓</button>
           </>}
@@ -272,7 +277,6 @@ export function SongDrop({ fixture }: { fixture: boolean }) {
           }}>Remove</button>
         </div>
       </div>)}
-      {lead?.file && <label>15-second preview starts at (seconds)<input key={lead.id} name="start" type="number" required min="0" step="0.1" defaultValue="0" /></label>}
       <fieldset className="drop-links">
         <legend>Video & streaming links (optional)</legend>
         <MediaInput kind="video" />
@@ -314,12 +318,12 @@ export function MerchDrop() {
     <form onSubmit={announce}>
       <label>Release<select name="release" required><option value="">Choose a published release</option>
         {catalog.data?.releases.filter(row => row.published).map(row => <option key={row.id} value={row.id}>{row.title}</option>)}</select></label>
-      <label>Format<select name="format">{['Vinyl', 'CD', 'Cassette', 'Apparel', 'Other merch'].map(name => <option key={name}>{name}</option>)}</select></label>
+      <MerchFormats />
       <label>Item name<input required name="item" maxLength={120} placeholder="First pressing · Midnight blue" /></label>
       <label>Price (USD)<input name="price" required type="number" min="0.01" max="99999.99" step="0.01" placeholder="25.00" /></label>
       <label>Shop link<input required name="shop" type="url" pattern="https://.+" placeholder="https://" maxLength={500} /></label>
       <button className="primary" disabled={busy}>Announce drop</button>
     </form><p role="status">{notice || catalog.error?.message}</p>
-    {history.data?.posts.filter(row => row.body.startsWith('Physical drop · ')).map(row => <p key={row.id}>{row.body}</p>)}
+    {history.data?.posts.filter(row => row.body.startsWith('Physical drop · ')).map(row => <p className="page-row" key={row.id}><MerchIcon body={row.body} />{row.body}</p>)}
   </article></>;
 }

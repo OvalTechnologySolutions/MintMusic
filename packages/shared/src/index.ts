@@ -17,4 +17,4 @@ export * from './domain/drm.js';
 export * from './domain/broadcast.js';
 export * from './domain/alpha.js';
 export * from './domain/commerce.js';
-export * from './domain/hooks.js';
+export * from './domain/previews.js';

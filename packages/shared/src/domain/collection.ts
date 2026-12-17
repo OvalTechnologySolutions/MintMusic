@@ -13,7 +13,7 @@ export interface CollectionItem extends ReleaseMedia {
   purchasedAt: string;
 }
 
-export type SavedHook = Omit<CollectionItem, 'purchasedAt'> & { type: 'hook'; savedAt: string };
+export type LikedSong = Omit<CollectionItem, 'purchasedAt'> & { type: 'preview'; savedAt: string };
 
 export interface PlaybackTokenRequest {
   releaseId: string;

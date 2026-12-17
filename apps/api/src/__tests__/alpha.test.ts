@@ -23,9 +23,9 @@ describe('alpha financial rules', () => {
   });
   it('serves exactly the selected PCM samples', () => {
     const full = demoWav('asset', 0, 30000);
-    const hook = demoWav('asset', 5000, 15000);
-    expect(hook.length).toBe(480044);
-    expect(hook.subarray(44).equals(full.subarray(160044, 640044))).toBe(true);
+    const preview = demoWav('asset', 5000, 20000);
+    expect(preview.length).toBe(640044);
+    expect(preview.subarray(44).equals(full.subarray(160044, 800044))).toBe(true);
   });
   it('rejects tampered receipt data', () => {
     const record = { notice: 'demo', licenseCode: 'code', issuedAt: '2026', title: 'title', creatorId: 'creator', tier: 'creator', grant: 'grant',
