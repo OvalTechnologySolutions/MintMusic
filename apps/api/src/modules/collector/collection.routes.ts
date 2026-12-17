@@ -1,3 +1,9 @@
+import { pipeline } from 'node:stream/promises';
+import { z } from 'zod';
+import { env } from '../../config/env.js';
+import { demoWav, localAudioDirectory } from '../../lib/storage/demo.js';
+import { storageClient } from '../../lib/storage/s3.js';
+import { sandboxOnly } from '../../services/ledger.js';
 import { Router } from 'express';
 import type { Prisma } from '@prisma/client';
 import { getPrisma } from '../../lib/prisma.js';
@@ -41,7 +47,7 @@ collectionRouter.get(
         soundcloudUrl: p.release.soundcloudUrl, appleMusicUrl: p.release.appleMusicUrl,
         priceCents: p.release.priceCents,
         creatorName: p.release.creator.creatorProfile?.displayName ?? p.release.creator.name,
-        purchasedAt: p.purchasedAt.toISOString(),
+        gifted: p.gifted, purchasedAt: p.purchasedAt.toISOString(),
         tracks:
           p.release.tracks.length > 0
             ? p.release.tracks.map((t) => ({
@@ -122,3 +128,36 @@ collectionRouter.get(
     res.json({ owned: Boolean(purchase) });
   })
 );
+
+collectionRouter.get('/:id/download', async (req: AuthedRequest, res) => {
+  const { trackId } = z.object({ trackId: z.string().min(1).max(128).optional() }).strict().parse(req.query);
+  const db = await getPrisma();
+  const purchase = await db.purchase.findUnique({
+    where: { collectorId_releaseId: { collectorId: req.userId!, releaseId: routeParam(req.params.id) } },
+    select: { release: { select: { creatorId: true, title: true, mediaAsset: true,
+      tracks: { where: { id: trackId }, select: { title: true, mediaAsset: true }, take: 1 } } } },
+  });
+  if (!purchase) throw new NotFoundError('Purchase required');
+  const { release } = purchase;
+  const song = trackId ? release.tracks[0] : release;
+  const asset = song?.mediaAsset;
+  if (!asset || asset.privateProof || asset.creatorId !== release.creatorId || asset.processingStatus !== 'ready' ||
+      asset.drmStatus !== 'none' || !asset.mimeType.startsWith('audio/')) throw new NotFoundError('Recording unavailable');
+  const title = song.title.replace(/[^\p{L}\p{N} ._-]/gu, '_').slice(0, 120);
+  res.set('Cache-Control', 'private, no-store');
+  if (asset.isDemo) {
+    sandboxOnly();
+    if (/^local-audio\/[a-f0-9-]+\/full\.mp3$/.test(asset.storageKey)) {
+      res.attachment(title + '.mp3').sendFile(asset.storageKey.slice('local-audio/'.length), { root: localAudioDirectory });
+      return;
+    }
+    if (!asset.storageKey.startsWith('demo/') || !asset.durationMs || asset.durationMs > 120000) throw new NotFoundError();
+    res.attachment(title + '.wav').send(demoWav(asset.id, 0, asset.durationMs));
+    return;
+  }
+  const { GetObjectCommand } = await import('@aws-sdk/client-s3');
+  const file = await (await storageClient()).send(new GetObjectCommand({ Bucket: env.S3_BUCKET, Key: asset.storageKey }));
+  if (!file.Body) throw new NotFoundError();
+  res.attachment(title + '.' + asset.format).type(asset.mimeType);
+  await pipeline(file.Body as NodeJS.ReadableStream, res);
+});

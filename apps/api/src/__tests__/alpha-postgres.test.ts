@@ -67,6 +67,20 @@ describe.runIf(Boolean(database))('isolated alpha database', () => {
     }
   });
 
+  it('downloads only purchased recordings and reports explicit gifts', async () => {
+    const album = (await get('collection')).body.items.find((item: { type: string }) => item.type === 'album');
+    expect(album.gifted).toBe(false);
+    const url = 'collection/' + album.releaseId + '/download?trackId=';
+    const file = await get(url + album.tracks[1].id).expect(200);
+    expect(file.headers['content-disposition']).toContain('After Hours.wav');
+    expect(file.body.slice(0, 4).toString()).toBe('RIFF');
+    await get(url + album.tracks[1].id, seller).expect(404);
+    await get(url + 'unrelated').expect(404);
+    await get('collection/lagos-alte-1/download').expect(404);
+    await db.purchase.updateMany({ where: { collectorId: buyer, releaseId: album.releaseId }, data: { gifted: true } });
+    expect((await get('collection')).body.items.find((row: { releaseId: string }) => row.releaseId === album.releaseId).gifted).toBe(true);
+  });
+
   it('plays each owned album track in order and rejects unrelated track IDs', async () => {
     const album = (await get('collection')).body.items.find((item: { type: string }) => item.type === 'album');
     expect(album.tracks.map((track: { trackNumber: number }) => track.trackNumber)).toEqual([1, 2, 3]);

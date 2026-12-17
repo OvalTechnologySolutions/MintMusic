@@ -73,16 +73,16 @@ export function alphaRoute(path: string, access: 'member' | 'public' | 'artist' 
           const { userId } = await created.json();
           response.append('Set-Cookie', 'mint-collector=' + userId + attributes + '; Max-Age=2592000');
         }
-        if (account === 'artist') response.append('Set-Cookie', 'mint-return=' + (demo === 'personal' ? 'personal' : 'collector') + attributes);
         const resume = account === 'personal' || (account === 'return' && cookies.includes('mint-return=personal'));
         const next = account === 'create' || (resume && saved) ? 'personal' :
           account === 'artist' ? 'artist' : account === 'logout' ? 'out' : 'collector';
         response.append('Set-Cookie', 'mint-demo=' + next + attributes);
+        if (account === 'artist') response.append('Set-Cookie', 'mint-return=' + (demo === 'personal' ? 'personal' : 'collector') + attributes);
         return Response.json({ account }, { headers: response });
       }
       const options: RequestInit & { duplex?: 'half' } = {
         method: request.method, headers, cache: 'no-store', redirect: media ? 'manual' : 'error',
-        signal: AbortSignal.timeout(upload || media ? 300000 : 15000),
+        signal: AbortSignal.timeout(upload || media || path === 'collection/:id/download' ? 300000 : 15000),
       };
       if (upload) {
         options.body = request.body;

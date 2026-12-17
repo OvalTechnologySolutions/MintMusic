@@ -352,6 +352,7 @@ model SavedHook {
 }
 
 model Purchase {
+  gifted Boolean @default(false)
   walletTransactionId String?            @unique @map("wallet_transaction_id")
   walletTransaction   WalletTransaction? @relation("Purchase_walletTransaction", fields: [walletTransactionId], references: [id], onDelete: Restrict)
 

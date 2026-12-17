@@ -91,7 +91,7 @@ hooksRouter.get('/discover', ...member, async (req, res) => {
     ...pageQuery(query),
     where: { published: true, creator: { creatorStatus: 'approved' } },
     select: {
-      id: true, title: true, genreTags: true, coverUrl: true, streamPolicy: true, rightsAttestedAt: true,
+      id: true, title: true, genreTags: true, priceCents: true, coverUrl: true, streamPolicy: true, rightsAttestedAt: true,
       scene: { select: { city: true, countryCode: true, genre: true } },
       creator: { select: { name: true, creatorProfile: { select: { displayName: true, city: true, countryCode: true, genreTags: true } } } },
       purchases: { where: { collectorId: actor(req) }, select: { id: true } },
@@ -105,7 +105,7 @@ hooksRouter.get('/discover', ...member, async (req, res) => {
     const full = !!row.purchases.length || (row.streamPolicy === 'public_full' && !!row.rightsAttestedAt);
     const tracks = row.tracks.length ? row.tracks : [{ id: null, title: row.title, mediaAsset: row.mediaAsset }];
     return {
-      releaseId: row.id, title: row.title, artist: profile?.displayName ?? row.creator.name, coverUrl: row.coverUrl,
+      releaseId: row.id, title: row.title, priceCents: row.priceCents, artist: profile?.displayName ?? row.creator.name, coverUrl: row.coverUrl,
       city: row.scene?.city ?? profile?.city, country: row.scene?.countryCode ?? profile?.countryCode,
       genres: row.genreTags.length ? row.genreTags : row.scene ? [row.scene.genre] : profile?.genreTags ?? [],
       tracks: tracks.map(track => ({ trackId: track.id, title: track.title,

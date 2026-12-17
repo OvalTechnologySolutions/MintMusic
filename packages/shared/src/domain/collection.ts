@@ -1,6 +1,7 @@
 import type { ReleaseMedia } from './release-media.js';
 
 export interface CollectionItem extends ReleaseMedia {
+  gifted?: boolean;
   releaseId: string;
   title: string;
   type: string;

@@ -1,6 +1,6 @@
 export type CatalogRelease = {
   releaseId: string; artist: string; title: string; coverUrl: string | null;
-  genres: string[]; city?: string; country?: string;
+  priceCents: number; genres: string[]; city?: string; country?: string;
   tracks: { trackId: string | null; title: string; kind: 'full' | 'hook' | null }[];
 };
 

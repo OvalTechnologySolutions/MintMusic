@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { searchCatalog, type CatalogRelease } from '../components/mint/alpha/catalog';
 
 const release: CatalogRelease = {
-  releaseId: 'a', artist: 'Indigo Garden', title: 'Coastal Hours', genres: ['alte'], city: 'Lagos', country: 'NG', coverUrl: null,
+  releaseId: 'a', priceCents: 0, artist: 'Indigo Garden', title: 'Coastal Hours', genres: ['alte'], city: 'Lagos', country: 'NG', coverUrl: null,
   tracks: [{ trackId: '1', title: 'Dawn', kind: 'hook' }, { trackId: '2', title: 'Low Tide', kind: 'full' }],
 };
 it.each(['indigo', 'ALTÉ', 'Lagos', 'Nigeria', 'Coastal Hours'])('matches %s across the release', query => {

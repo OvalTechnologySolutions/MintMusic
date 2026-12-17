@@ -1,10 +1,10 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { PlaybackTokenResponse } from '@mintmusic/shared';
-import { api } from './client';
+import type { PlaybackTokenResponse, SavedHook } from '@mintmusic/shared';
+import { api, useData } from './client';
 
-type Selection = { releaseId: string; title: string; trackId?: string | null; artist?: string; coverUrl?: string | null };
+export type Selection = { releaseId: string; title: string; trackId?: string | null; artist?: string; coverUrl?: string | null };
 export type QueueTrack = Selection & { kind: 'hook' | 'full' };
 type Session = Selection & PlaybackTokenResponse & { kind: 'hook' | 'full' };
 
@@ -19,6 +19,27 @@ export function usePlayer() {
   const [error, setError] = useState('');
   const [queue, setQueue] = useState<QueueTrack[]>([]);
   const [position, setPosition] = useState(0);
+  const [selection, setSelection] = useState<QueueTrack | null>(null);
+  const [radio, setRadio] = useState(false);
+  const [elapsed, setElapsed] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [waiting, setWaiting] = useState(false);
+  const timer = useRef<number | undefined>(undefined);
+  const likes = useData<{ items: SavedHook[] }>('collection/hooks');
+  const [saving, setSaving] = useState(false);
+  async function like(releaseId: string, liked: boolean) {
+    if (saving) return;
+    setSaving(true);
+    try {
+      await api('collection/hooks/' + releaseId, {}, { method: liked ? 'PUT' : 'DELETE' });
+      likes.retry();
+    } catch (reason) { setError((reason as Error).message); }
+    finally { setSaving(false); }
+  }
+  const cancelAdvance = useCallback(() => {
+    window.clearTimeout(timer.current);
+    setWaiting(false);
+  }, []);
   const report = useCallback(() => {
     const current = active.current;
     const cumulativeMs = Math.floor((audio.current?.currentTime ?? 0) * 1000);
@@ -28,6 +49,11 @@ export function usePlayer() {
       .catch(() => { if (active.current === current) setError('Progress could not be recorded.'); });
   }, []);
   const stop = useCallback(() => {
+    cancelAdvance();
+    setSelection(null);
+    setRadio(false);
+    setDuration(0);
+    setElapsed(0);
     sequence.current++;
     pending.current?.abort();
     report();
@@ -40,23 +66,26 @@ export function usePlayer() {
     setSession(null);
     setQueue([]);
     setError('');
-  }, [report]);
+  }, [cancelAdvance, report]);
   useEffect(() => {
     const element = audio.current;
     const interval = setInterval(report, 5000);
     window.addEventListener('pagehide', report);
     return () => {
       pending.current?.abort();
+      window.clearTimeout(timer.current);
       element?.pause();
       clearInterval(interval);
       window.removeEventListener('pagehide', report);
     };
   }, [report]);
-  const play = useCallback(async (song: Selection, kind: Session['kind'], tracks: QueueTrack[] = [], index = 0) => {
+  const play = useCallback(async (song: Selection, kind: Session['kind'], tracks: QueueTrack[] = [], index = 0, loop = false) => {
     const previous = active.current;
     const parentHookSessionId = kind === 'full' && previous?.kind === 'hook' && previous.releaseId === song.releaseId
       && previous.trackId === song.trackId ? previous.sessionId : undefined;
     stop();
+    setSelection({ ...song, kind });
+    setRadio(loop);
     setQueue(tracks);
     setPosition(index);
     const token = sequence.current;
@@ -76,9 +105,9 @@ export function usePlayer() {
       if (!controller.signal.aborted && token === sequence.current) setError(reason instanceof DOMException ? 'Press play in the player to start audio.' : (reason as Error).message);
     }
   }, [stop]);
-  const playQueue = useCallback((tracks: QueueTrack[], index: number) => {
-    const track = tracks[index];
-    if (track) void play(track, track.kind, tracks, index);
+  const playQueue = useCallback((tracks: QueueTrack[], index: number, loop = false) => {
+    const track = tracks[loop ? wrap(index, tracks.length) : index];
+    if (track) void play(track, track.kind, tracks, index, loop);
   }, [play]);
   useEffect(() => {
     if (!('mediaSession' in navigator) || !session) return;
@@ -87,11 +116,11 @@ export function usePlayer() {
     media.metadata = new MediaMetadata({ title: session.title, artist: session.artist ?? 'mintmusic', artwork });
     const actions: [MediaSessionAction, MediaSessionActionHandler][] = [
       ['play', () => { audio.current?.play().catch(() => setError('Tap play to resume.')); }],
-      ['pause', () => audio.current?.pause()],
+      ['pause', () => { cancelAdvance(); audio.current?.pause(); }],
       ['stop', stop],
     ];
-    if (position > 0) actions.push(['previoustrack', () => playQueue(queue, position - 1)]);
-    if (queue[position + 1]) actions.push(['nexttrack', () => playQueue(queue, position + 1)]);
+    if (radio || position > 0) actions.push(['previoustrack', () => playQueue(queue, position - 1, radio)]);
+    if (radio || queue[position + 1]) actions.push(['nexttrack', () => playQueue(queue, position + 1, radio)]);
     const registered: MediaSessionAction[] = [];
     for (const [action, handler] of actions) {
       try {
@@ -105,23 +134,41 @@ export function usePlayer() {
       registered.forEach(action => media.setActionHandler(action, null));
       media.metadata = null;
     };
-  }, [session, position, queue, playQueue, stop]);
+  }, [session, position, queue, playQueue, stop, radio, cancelAdvance]);
   useEffect(() => {
     if ('mediaSession' in navigator) navigator.mediaSession.playbackState = session ? playing ? 'playing' : 'paused' : 'none';
   }, [playing, session]);
-  const player = <footer className="alpha-player" hidden={!session && !error}>
-    <div><small>{session?.kind === 'hook' ? '15-second hook' : 'Now playing'}</small>
-      <strong>{session?.title}</strong>{error && <span role="alert">{error}</span>}</div>
-    {queue.length > 1 && <button disabled={!position} onClick={() => playQueue(queue, position - 1)} aria-label="Previous track">‹</button>}
-    <audio ref={audio} controls playsInline preload="auto" onPlaying={() => { setPlaying(true); setError(''); }}
-      onPause={() => { setPlaying(false); report(); }} onEnded={() => {
-        report();
-        playQueue(queue, position + 1);
-      }}
-      onError={() => { if (active.current) setError('Audio unavailable. Try starting the track again.'); }} />
-    {queue.length > 1 && <button disabled={!queue[position + 1]} onClick={() => playQueue(queue, position + 1)} aria-label="Next track">›</button>}
-    <button onClick={stop} aria-label="Close player">×</button>
-  </footer>;
-  return { player, session, playing, play, playQueue, stop };
+  function toggle() {
+    if (waiting) { cancelAdvance(); return; }
+    if (!session && selection) { void play(selection, selection.kind, queue, position, radio); return; }
+    if (playing) audio.current?.pause();
+    else void audio.current?.play().catch(() => setError('Tap play to resume.'));
+  }
+  function seek(seconds: number) {
+    if (audio.current && duration) {
+      cancelAdvance();
+      audio.current.currentTime = seconds;
+      setElapsed(seconds);
+    }
+  }
+  const player = <audio ref={audio} playsInline preload="auto"
+    onLoadedMetadata={event => setDuration(event.currentTarget.duration)}
+    onTimeUpdate={event => setElapsed(event.currentTarget.currentTime)}
+    onPlaying={() => { cancelAdvance(); setPlaying(true); setError(''); }}
+    onPause={() => { setPlaying(false); report(); }} onEnded={() => {
+      if (!session || active.current !== session) return;
+      report();
+      setPlaying(false);
+      if (session.kind === 'hook' && (radio || queue[position + 1]?.kind === 'hook')) {
+        setWaiting(true);
+        timer.current = window.setTimeout(() => playQueue(queue, position + 1, radio), 3000);
+      } else if (!radio) playQueue(queue, position + 1);
+    }}
+    onError={() => { if (active.current) setError('Audio unavailable. Try starting the track again.'); }} />;
+  return { player, session, playing, play, playQueue, stop, queue, position, selection, toggle, seek, radio,
+    elapsed, duration, waiting, error, likes, like, saving };
+}
+export function wrap(index: number, length: number) {
+  return length ? ((index % length) + length) % length : 0;
 }
 export type Player = ReturnType<typeof usePlayer>;

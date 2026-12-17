@@ -7,7 +7,6 @@ import { signOut, useSession } from 'next-auth/react';
 import { formatUsdMicros, type AlphaContext, type CollectionItem, type User, type WalletDto } from '@mintmusic/shared';
 import { ArtistAccess, MerchDrop, SongDrop } from './Studio';
 import { MintMusicLogo } from '../brand/MintMusicLogo';
-import { CrateBackground } from '../layout/CrateBackground';
 import { MintPlayer } from './Discovery';
 import { Discover } from './Discover';
 import { ProfileButton } from './Profile';
@@ -98,7 +97,7 @@ function Workspace({ context, reload }: { context: Context; reload: () => void }
     } catch (reason) { setError((reason as Error).message); }
     finally { setBusy(false); }
   }
-  return <div className="alpha"><CrateBackground />
+  return <div className={'alpha mint-workspace' + (tab === 'Mint Player' ? ' on-deck' : '')}><div className="mint-atmosphere mint-grain" aria-hidden />
     <header><MintMusicLogo size={32} /><small>{context.sandbox ? 'Alpha sandbox' : 'Alpha'} · {context.fixture ? 'Demo account' : context.cohort}</small>
       <div className="mint-account"><ProfileButton user={profile.data?.user} revision={revision} />
       <button onClick={() => setTab('Account')}>{wallet.data ? formatUsdMicros(wallet.data.spendingMicros) : 'Wallet'} ↗</button></div></header>
@@ -113,7 +112,7 @@ function Workspace({ context, reload }: { context: Context; reload: () => void }
     <main>
       {license && <License key={license} releaseId={license} checkout={checkout} close={() => setLicense(null)} />}
       {tab === 'Discover' && <Discover {...{ player, revision }} />}
-      {tab === 'Mint Player' && <MintPlayer license={setLicense} {...{ player, checkout, owned, revision }} />}
+      <MintPlayer visible={tab === 'Mint Player'} license={setLicense} {...{ player, checkout, owned, revision }} />
       {tab === 'Collection' && <Library {...{ player, checkout, revision }} items={collection.data?.items} />}
       {tab === 'Market' && <Market {...{ checkout, revision }} />}
       {artist && tab === 'Artist studio' && <Artist fixture={context.fixture} revision={revision} />}

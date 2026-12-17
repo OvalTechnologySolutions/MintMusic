@@ -5,7 +5,6 @@ import { CoverArt } from '../player/CoverArt';
 import { ReleaseExtras } from './ReleaseExtras';
 import type { CollectionItem, EditionDto, EditionTier, SavedHook } from '@mintmusic/shared';
 import { VinylRecord } from '../player/VinylRecord';
-import { price } from './client';
 import type { Player, QueueTrack } from './Player';
 
 export type OwnedEdition = EditionDto & {
@@ -36,12 +35,14 @@ function tracksFor(item: Recording): QueueTrack[] {
   return [{ ...base, title: item.title, trackId: item.trackId, kind: item.type === 'hook' ? 'hook' : 'full' }];
 }
 
-export function Collection({ items, player, inspect, remove }: {
+export function Collection({ items: all, player, inspect, remove }: {
   items: Collectible[];
   player: Player;
   inspect: (edition: OwnedEdition) => void;
   remove: (hook: SavedHook) => void;
 }) {
+  const [liked, setLiked] = useState(false);
+  const items = all.filter(item => ('savedAt' in item) === liked);
   const [layout, setLayout] = useState<typeof layouts[number]>('Grid');
   const [album, setAlbum] = useState<Recording>();
   const tracklist = useRef<HTMLDialogElement>(null);
@@ -62,6 +63,10 @@ export function Collection({ items, player, inspect, remove }: {
       </div>
     </div>
     <div className="collection-tools">
+      <div className="collection-layout" role="group" aria-label="Collection section">
+        <button aria-pressed={!liked} onClick={() => setLiked(false)}>Owned</button>
+        <button aria-pressed={liked} onClick={() => setLiked(true)}>Liked</button>
+      </div>
       <small>{items.length} {items.length === 1 ? 'collectible' : 'collectibles'}</small>
       {queue.length > 0 && <button onClick={() => player.playQueue(queue, 0)}>▶ Play all</button>}
       {layout === 'Gallery' && items.length > 1 && <>
@@ -69,12 +74,13 @@ export function Collection({ items, player, inspect, remove }: {
         <button aria-label="Next artwork" onClick={() => scroll(1)}>→</button>
       </>}
     </div>
-    {!items.length && <p>Swipe right on a record in Discover to save your first hook.</p>}
-    <div className={'collection-shelf shelf-' + layout} key={layout} ref={shelf}>
+    {!items.length && <p>{liked ? 'Like a hook in Mint Player to find it here.' : 'Your music and limited editions will appear here.'}</p>}
+    <div className={'collection-shelf shelf-' + layout} key={layout + liked} ref={shelf}>
       {items.map(item => {
         const edition = 'seriesId' in item;
         const hasTracks = !edition && !!item.tracks?.length;
-        const kind = edition ? 'Item' : item.type === 'hook' ? 'Hook' : item.type === 'ep' ? 'EP' : 'Album';
+        const kind = edition ? 'Item' : item.type === 'hook' ? 'Hook' : item.type === 'ep' ? 'EP' : hasTracks ? 'Album' : 'Song';
+        const added = edition ? item.acquiredAt : 'savedAt' in item ? item.savedAt : item.purchasedAt;
         const title = edition ? item.title : item.title.replace(item.creatorName + ' — ', '');
         const start = edition ? -1 : queue.findIndex(track =>
           track.releaseId === item.releaseId && track.kind === (item.type === 'hook' ? 'hook' : 'full'));
@@ -95,15 +101,21 @@ export function Collection({ items, player, inspect, remove }: {
               {!edition && <span className="collection-play">{current && player.playing ? 'Playing' : hasTracks ? item.tracks!.length + ' tracks' : '▶'}</span>}
             </span>
             <span className="collection-caption">
-              <span className="collection-meta"><small>{kind}</small>{price(item.priceCents)}</span>
+              <span className="collection-meta"><small>{kind}</small></span>
               <strong>{title}</strong>
               {edition ? layout === 'List' && <span>#{item.serialNumber} / {item.supply}</span> : <span>{item.creatorName}</span>}
             </span>
           </button>
-          {!edition && !hasTracks && <ReleaseExtras media={item} stop={player.stop} />}
-          {'savedAt' in item && <details><summary>Hook options</summary>
-            <button onClick={() => remove(item)}>Remove saved hook</button>
-          </details>}
+          <details><summary>Details</summary>
+            {added && <p>Date added · <time dateTime={added}>{new Date(added).toLocaleDateString(undefined, { dateStyle: 'medium' })}</time></p>}
+            {edition ? <p>Limited edition #{item.serialNumber} / {item.supply}</p> : <>
+              {item.gifted && <p>Gifted to you</p>}
+              {'savedAt' in item ? <button disabled={player.saving} onClick={() => remove(item)}>Unlike hook</button> :
+                hasTracks ? item.tracks!.map(track => <Download key={track.id} id={item.releaseId} track={track} />) :
+                <Download id={item.releaseId} />}
+              <ReleaseExtras media={item} stop={player.stop} />
+            </>}
+          </details>
         </div>;
       })}
     </div>
@@ -112,11 +124,11 @@ export function Collection({ items, player, inspect, remove }: {
       {album && <>
         <h2 id="album-title">{album.title}</h2>
         <p>{album.creatorName} · {album.tracks?.length} tracks</p>
-        <button className="primary" onClick={() => player.playQueue(tracksFor(album), 0)}>Play {album.type === 'ep' ? 'EP' : 'album'}</button>
+        <button className="primary" onClick={() => { player.playQueue(tracksFor(album), 0); tracklist.current?.close(); }}>Play {album.type === 'ep' ? 'EP' : 'album'}</button>
         {album.tracks?.map((track, index) => {
           const current = player.session?.releaseId === album.releaseId && player.session.trackId === track.id;
           return <button key={track.id} className="collection-track" aria-current={current ? 'true' : undefined}
-            onClick={() => player.playQueue(tracksFor(album), index)}>
+            onClick={() => { player.playQueue(tracksFor(album), index); tracklist.current?.close(); }}>
             {track.trackNumber}. {track.title} {current && player.playing ? ' · Playing' : ''}
           </button>;
         })}
@@ -125,4 +137,9 @@ export function Collection({ items, player, inspect, remove }: {
       </>}
     </dialog>
   </>;
+}
+
+function Download({ id, track }: { id: string; track?: { id: string; title: string } }) {
+  return <a download className="mint-download" href={'/api/collection/' + encodeURIComponent(id) + '/download' +
+    (track ? '?trackId=' + encodeURIComponent(track.id) : '')}>↓ Download {track?.title ?? 'song'}</a>;
 }

@@ -25,9 +25,11 @@ async function allPages<Item>(path: string, signal: AbortSignal) {
   const items: Item[] = [];
   let cursor: string | undefined;
   do {
-    const params = new URLSearchParams({ limit: '50' });
+    const [route, query] = path.split('?');
+    const params = new URLSearchParams(query);
+    params.set('limit', '50');
     if (cursor) params.set('cursor', cursor);
-    const page: Page<Item> = await api(path + '?' + params, undefined, { signal });
+    const page: Page<Item> = await api(route + '?' + params, undefined, { signal });
     items.push(...page.items);
     cursor = page.nextCursor;
   } while (cursor);

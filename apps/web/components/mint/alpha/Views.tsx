@@ -3,7 +3,7 @@
 import { useRef, useState } from 'react';
 import { signOut } from 'next-auth/react';
 import { formatUsdMicros, TERMS_VERSION, type AlphaContext, type BookingInquiryDto, type CollectionItem, type DemandMetrics,
-  type EditionDetailResponse, type SavedHook, type EpkInput, type LicenseSummary, type ListingDto, type Page, type SeriesSummary,
+  type EditionDetailResponse, type EpkInput, type LicenseSummary, type ListingDto, type Page, type SeriesSummary,
   type SupporterStatusResponse, type WalletDto, type WalletEarnings, type WalletTransactionDto, type VerificationSummary } from '@mintmusic/shared';
 import { api, ApiFailure, price, useData, usePages, type Checkout } from './client';
 import type { Player } from './Player';
@@ -37,23 +37,15 @@ function Edition({ item, checkout }: { item: OwnedEdition; checkout: Checkout })
 
 export function Library({ player, checkout, revision, items }: Commerce & { player: Player; items?: CollectionItem[] }) {
   const owned = usePages<OwnedEdition>('market/editions/mine', revision);
-  const hooks = useData<{ items: SavedHook[] }>('collection/hooks', revision);
+  const hooks = player.likes;
   const dialog = useRef<HTMLDialogElement>(null);
   const [selected, setSelected] = useState<OwnedEdition>();
-  const [error, setError] = useState('');
   const licenses = usePages<LicenseSummary>('sync/licenses', revision);
   return <>
     <Status resource={owned} /><Status resource={hooks} />
-    {error && <p role="alert">{error}</p>}
     <Collection items={[...(hooks.data?.items ?? []), ...(items ?? []), ...(owned.data?.items ?? [])]} player={player}
       inspect={edition => { setSelected(edition); dialog.current?.showModal(); }}
-      remove={async hook => {
-        setError('');
-        try {
-          await api('collection/hooks/' + hook.releaseId, {}, { method: 'DELETE' });
-          hooks.retry();
-        } catch (reason) { setError((reason as Error).message); }
-      }} />
+      remove={hook => player.like(hook.releaseId, false)} />
     <dialog ref={dialog} aria-label="Edition details" onClose={() => setSelected(undefined)}>
       <button onClick={() => dialog.current?.close()}>Close</button>
       {selected && <Edition item={selected} checkout={order => { dialog.current?.close(); checkout(order); }} />}
