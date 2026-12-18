@@ -131,11 +131,11 @@ function Workspace({ context, reload, plans }: { context: Context; plans: () => 
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const dialog = useRef<HTMLDialogElement>(null);
-  const player = usePlayer(access.collector);
+  const player = usePlayer(access.collector, revision);
   const wallet = useData<WalletDto>('wallet', revision);
   const collection = useData<{ items: CollectionItem[] }>(access.collector ? 'collection' : null, revision);
   const owned = new Set(collection.data?.items.flatMap(tracksFor).map(songKey));
-  for (const key of player.purchased) owned.add(key);
+  for (const key of player.unlocked) owned.add(key);
   const checkout = (details: Order) => {
     setError('');
     setNotice('');
@@ -196,10 +196,10 @@ function Workspace({ context, reload, plans }: { context: Context; plans: () => 
       {tab === 'Discover' && <Discover {...{ player, revision, artistId }} back={() => setTab('Discover')} />}
       {tab === 'Mint Player' && <PlayerSlider collection={showCollection} change={setShowCollection} />}
       {access.collector && <MintPlayer library={showCollection ? (liked ? player.likes.data?.items : collection.data?.items)?.filter(item => !item.hidden).flatMap(tracksFor) ?? [] : null}
-        visible={tab === 'Mint Player'} license={setLicense} {...{ player, collect, owned, revision }} />}
+        visible={tab === 'Mint Player'} license={setLicense} {...{ player, collect, owned }} />}
       {tab === 'Mint Player' && <section id="player-shelf" className="player-shelf">
         {showCollection ? <Library refresh={() => setRevision(value => value + 1)} owned={editions} {...{ player, checkout, revision, liked, setLiked }} items={collection.data?.items} /> :
-          <ListeningHistory player={player} />}
+          <ListeningHistory player={player} owned={owned} revision={revision} />}
       </section>}
       {tab === 'Market' && <Market {...{ checkout, revision }} />}
       {artist && tab === 'Artist Dashboard' && <Artist fixture={profile.data?.user.id === 'artist-lagos-alte'} pro={!context.sandbox || !!context.artistProUntil} revision={revision} plans={plans} />}

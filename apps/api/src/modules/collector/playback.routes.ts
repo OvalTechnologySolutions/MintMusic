@@ -41,7 +41,7 @@ export const startPlayback: RequestHandler = async (req, res) => {
   const sessionId = newSessionId();
   const drmSystem = input.drmSystem ?? 'widevine';
   const { token, expiresAt } = createPlaybackToken(userId, releaseId, sessionId, { trackId, kind, mediaAssetId: asset.id, drmSystem });
-  const response: PlaybackTokenResponse = { sessionId, previewStartMs: asset.previewStartMs, streamUrl: '', expiresAt: expiresAt.toISOString(), mimeType: asset.mimeType };
+  const response: PlaybackTokenResponse = { sessionId, recordingId: asset.id, previewStartMs: asset.previewStartMs, streamUrl: '', expiresAt: expiresAt.toISOString(), mimeType: asset.mimeType };
   if (kind === 'preview') {
     response.streamUrl = previewUrl(asset.id, token);
     response.mimeType = 'audio/wav';
@@ -102,16 +102,21 @@ export const recordPlay: RequestHandler = async (req, res) => {
       return { recorded: false, acceptedMs: 0, payoutEligible: false };
     }
     const now = new Date();
-    if (session.closedAt || now >= session.expiresAt) throw invalid();
-    const elapsed = now.getTime() - (session.lastReportedAt ?? session.createdAt).getTime();
+    if (now >= session.expiresAt) throw invalid();
     const requested = input.cumulativeMs ?? input.listenedMs!;
+    // A rapid skip can close the session before its first progress request arrives.
+    // Keep this one late start in history without reopening playback or paying for it.
+    if (session.closedAt && (eventType !== 'start' || session.kind !== 'full' || session.lastReportedMs > 0 ||
+      requested === 0 || now.getTime() - session.closedAt.getTime() > 15000)) throw invalid();
+    const elapsed = (session.closedAt ?? now).getTime() - (session.lastReportedAt ?? session.createdAt).getTime();
     const acceptedMs = Math.max(0, Math.min(requested - session.lastReportedMs, elapsed, (session.durationMs ?? 0) - session.lastReportedMs));
     const release = await tx.release.findUniqueOrThrow({ where: { id: session.releaseId }, include: {
       creator: { select: { creatorStatus: true, verifications: { where: { status: 'approved' }, select: { id: true } } } },
       splits: { select: { beneficiaryId: true } },
     } });
     let exclusionReason: string | null = null;
-    if (session.kind !== 'full') exclusionReason = 'preview';
+    if (session.closedAt) exclusionReason = 'late_start';
+    else if (session.kind !== 'full') exclusionReason = 'preview';
     else if (!acceptedMs) exclusionReason = 'no_progress';
     else if (release.creatorId === userId || release.splits.some(split => split.beneficiaryId === userId)) exclusionReason = 'self';
     else if (!release.rightsAttestedAt || release.creator.creatorStatus !== 'approved' || !release.creator.verifications.length) exclusionReason = 'unverified';
@@ -132,7 +137,7 @@ export const recordPlay: RequestHandler = async (req, res) => {
     await tx.playEvent.create({ data: { ...base, eventId, listenedMs: acceptedMs - before, eligibleMs: exclusionReason ? 0 : acceptedMs - before, createdAt: now } });
     const lastReportedMs = session.lastReportedMs + acceptedMs;
     await tx.playbackSession.update({ where: { id: sessionId }, data: { lastReportedMs, lastReportedAt: now,
-      closedAt: ['complete','skip'].includes(eventType) || lastReportedMs === session.durationMs ? now : undefined } });
+      closedAt: session.closedAt ?? (['complete','skip'].includes(eventType) || lastReportedMs === session.durationMs ? now : undefined) } });
     return { recorded: true, acceptedMs, payoutEligible: !exclusionReason };
   });
   res.status(outcome.recorded ? 201 : 200).json(outcome);

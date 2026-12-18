@@ -1,17 +1,17 @@
 'use client';
 
 import { useRef, useState } from 'react';
-import { SONG_PRICE_CENTS, type PreviewItem } from '@mintmusic/shared';
-import { api, type Collect, price, songKey, useData, usePages } from './client';
+import { SONG_PRICE_CENTS } from '@mintmusic/shared';
+import { api, type Collect, price, songKey, useData } from './client';
 import { wrap, type Player, type QueueTrack } from './Player';
 import { ReleaseExtras } from './ReleaseExtras';
 import { RecordCarousel } from './RecordCarousel';
 import { Glyph, PlaybackHub } from './PlaybackHub';
 import { genreName } from './catalog';
 
-export function MintPlayer({ player, collect, owned, revision, license, visible, library }: {
+export function MintPlayer({ player, collect, owned, license, visible, library }: {
   library: QueueTrack[] | null;
-  license: (releaseId: string) => void; player: Player; collect: Collect; owned: Set<string>; revision: number; visible: boolean;
+  license: (releaseId: string) => void; player: Player; collect: Collect; owned: Set<string>; visible: boolean;
 }) {
   const [city, setCity] = useState('');
   const [mood, setMood] = useState('');
@@ -20,19 +20,17 @@ export function MintPlayer({ player, collect, owned, revision, license, visible,
   const [notice, setNotice] = useState('');
   const [settings, setSettings] = useState(false);
   const panel = useRef<HTMLDialogElement>(null);
-  const previews = usePages<PreviewItem>('previews', revision);
-  const all = previews.data?.items ?? [];
+  const { previews, alternatives } = player;
+  const all = (previews.data?.items ?? []).filter(row => !alternatives.has(songKey(row)));
   const items = all.filter(song => (!city || song.city?.toLowerCase() === city.toLowerCase()) &&
     (!genre || song.genre.includes(genre)) && (!mood || song.mood.includes(mood)) && (!fresh || song.freshness === fresh));
   const cities = [...new Map(all.flatMap(song => song.city ? [[song.city.toLowerCase(), song.city] as const] : [])).values()].sort();
-  const available = new Set(owned);
-  for (const row of all) if (row.fullAccess === 'owned') available.add(songKey(row));
   const kindFor = (row: { releaseId: string; trackId?: string | null }) =>
-    available.has(songKey(row)) ? 'full' as const : 'preview' as const;
+    owned.has(songKey(row)) ? 'full' as const : 'preview' as const;
   const { selection, radio, position, queue } = player;
   const external = !!selection && !radio;
   const useQueue = external && !selection.fromCollection && queue.length > 1;
-  const index = external ? items.findIndex(row => row.releaseId === selection.releaseId && row.trackId == selection.trackId) : radio ? position : 0;
+  const index = selection ? items.findIndex(row => songKey(row) === songKey(selection)) : 0;
   const shelf = visible ? library : null;
   const shelfIndex = selection && shelf ? shelf.findIndex(row => row.releaseId === selection.releaseId &&
     row.trackId == selection.trackId && row.kind === selection.kind) : 0;
@@ -44,7 +42,7 @@ export function MintPlayer({ player, collect, owned, revision, license, visible,
     artist: song.artist, coverUrl: song.coverUrl, priceCents: song.priceCents, kind: kindFor({ releaseId: song.releaseId, trackId: track.id }),
   })) ?? [];
   const offers = useData<{ tiers: unknown[] }>(visible && matched && song.syncEnabled && song.verified ? 'sync/offers/' + song.releaseId : null);
-  const collected = !!label && (kindFor(label) === 'full' || selection?.kind === 'full');
+  const collected = !!label && (kindFor(label) === 'full' || (selection ?? shelf?.[0])?.kind === 'full');
   function showPanel(filters: boolean) {
     setNotice('');
     setSettings(filters);
@@ -91,14 +89,14 @@ export function MintPlayer({ player, collect, owned, revision, license, visible,
   ] as const;
   const activeFilters = filters.filter(([, value]) => value).length;
   const metadata = matched ? [song.genre.map(genreName).join(' / '), song.city, ...song.mood].filter(Boolean).join(' · ') : '';
-  const isPreview = ((selection ?? shelf?.[0])?.kind ?? (label && kindFor(label))) !== 'full';
+  const isPreview = !collected;
   const allowSkip = shelf ? shelf.length > 1 || (shelf.length === 1 && shelfIndex < 0) : radio || (visible && items.length > 0);
   return <>
     {visible && <>
       {!selection && !shelf && (previews.error ? <button onClick={previews.retry}>Mint Player unavailable · Retry</button> :
         !previews.data ? <p>Loading previews…</p> : !song ? <p>No previews match. Try another genre or city in Filters.</p> : null)}
       {label && <RecordCarousel at={at} position={shelf ? shelfIndex : external ? position : index} playing={player.playing}
-        mode={selection?.kind ?? 'idle'} move={move} toggle={toggle} />}
+        mode={selection ? (isPreview ? 'preview' : 'full') : 'idle'} move={move} toggle={toggle} />}
     </>}
     {((visible && (!shelf || label)) || selection || player.error) && <PlaybackHub isPreview={isPreview} player={player} item={label} toggle={toggle}
       canLike={!!label}

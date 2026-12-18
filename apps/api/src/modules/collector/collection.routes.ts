@@ -118,16 +118,28 @@ collectionRouter.get(
 collectionRouter.get('/history', ...member, async (req, res) => {
   const db = await getPrisma();
   const userId = actor(req);
-  const sessions = await db.$queryRaw<{ id: string; releaseId: string; trackId: string | null; createdAt: Date; kind: 'full' }[]>`
-    SELECT id, release_id AS "releaseId", track_id AS "trackId", created_at AS "createdAt", kind
-    FROM (SELECT DISTINCT ON (media_asset_id) * FROM playback_sessions
-          WHERE user_id = ${userId} AND kind = 'full' AND last_reported_ms > 0 AND media_asset_id IS NOT NULL
-          ORDER BY media_asset_id, created_at DESC, id DESC) recent
-    ORDER BY created_at DESC, id DESC LIMIT 30`;
+  // The same audio can appear both as a single and on an album. Keep each
+  // played version of the latest 30 recordings so we can prefer an owned one.
+  const sessions = await db.$queryRaw<{
+    id: string; recordingId: string; releaseId: string; trackId: string | null; createdAt: Date;
+  }[]>`
+    WITH versions AS (
+      SELECT DISTINCT ON (media_asset_id, release_id, track_id)
+        id, media_asset_id, release_id, track_id, created_at
+      FROM playback_sessions
+      WHERE user_id = ${userId} AND last_reported_ms > 0 AND media_asset_id IS NOT NULL
+      ORDER BY media_asset_id, release_id, track_id, created_at DESC, id DESC
+    ), recent AS (
+      SELECT media_asset_id, MAX(created_at) AS last_play FROM versions
+      GROUP BY media_asset_id ORDER BY last_play DESC, media_asset_id LIMIT 30
+    )
+    SELECT id, media_asset_id AS "recordingId", release_id AS "releaseId", track_id AS "trackId", last_play AS "createdAt"
+    FROM recent JOIN versions USING (media_asset_id)
+    ORDER BY last_play DESC, media_asset_id, created_at DESC, id DESC`;
   const releases = await db.release.findMany({
     where: { id: { in: sessions.map(row => row.releaseId) },
       OR: [{ published: true, creator: { creatorStatus: 'approved' } }, { purchases: { some: { collectorId: userId } } }, { gifts: { some: { claimedById: userId } } }] },
-    select: { id: true, title: true, coverUrl: true, priceCents: true, creatorId: true, published: true,
+    select: { id: true, title: true, coverUrl: true, priceCents: true, creatorId: true, published: true, rightsAttestedAt: true,
       ...songAccess(userId),
       creator: { select: { name: true, creatorProfile: { select: { displayName: true } } } },
       tracks: { select: { id: true, title: true, removedAt: true } } },
@@ -138,13 +150,18 @@ collectionRouter.get('/history', ...member, async (req, res) => {
     if (!release) return [];
     const track = release.tracks.find(row => row.id === session.trackId);
     if (session.trackId && !track) return [];
-    // A previously public play may predate the collection requirement.
+    // Replay rights follow current ownership, even if the latest listen was a preview.
     const full = release.creatorId === userId || ownsSong(release, session.trackId);
-    if (!full && (!release.published || track?.removedAt)) return [];
+    if (!full && (!release.published || !release.rightsAttestedAt || track?.removedAt)) return [];
     return [{ ...session, kind: full ? 'full' : 'preview', title: track?.title ?? release.title, coverUrl: release.coverUrl, priceCents: release.priceCents,
       artist: release.creator.creatorProfile?.displayName ?? release.creator.name }];
   });
-  res.json({ items });
+  const recordings = new Map<string, typeof items[number]>();
+  for (const item of items) {
+    const existing = recordings.get(item.recordingId);
+    if (!existing || (existing.kind === 'preview' && item.kind === 'full')) recordings.set(item.recordingId, item);
+  }
+  res.json({ items: [...recordings.values()] });
 });
 
 const playableSong = { processingStatus: 'ready', privateProof: false, durationMs: { gt: 0 } } satisfies Prisma.MediaAssetWhereInput;
@@ -157,12 +174,13 @@ collectionRouter.get('/likes', async (req, res) => {
     ] },
     orderBy: { savedAt: 'desc' },
     include: { track: { select: { title: true } }, release: { include: {
+      ...songAccess(actor(req)),
       creator: { select: { name: true, creatorProfile: { select: { displayName: true } } } },
     } } },
   });
   res.json({ items: saved.map(({ release, track, trackId, savedAt, hidden }) => ({
     hidden,
-    releaseId: release.id, trackId, type: 'preview', title: track?.title ?? release.title, coverUrl: release.coverUrl,
+    releaseId: release.id, trackId, type: ownsSong(release, trackId) ? 'single' : 'preview', title: track?.title ?? release.title, coverUrl: release.coverUrl,
     videoUrl: release.videoUrl, youtubeUrl: release.youtubeUrl, spotifyUrl: release.spotifyUrl,
     soundcloudUrl: release.soundcloudUrl, appleMusicUrl: release.appleMusicUrl,
     creatorName: release.creator.creatorProfile?.displayName ?? release.creator.name,

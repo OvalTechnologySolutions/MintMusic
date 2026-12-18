@@ -31,8 +31,8 @@ previewsRouter.get('/previews', ensureDatabase, async (req, res) => {
     ...(query.mood ? { moodTags: { has: query.mood } } : {}),
     ...(query.minBpm || query.maxBpm ? { tempoBpm: { gte: query.minBpm, lte: query.maxBpm } } : {}),
     creator: { creatorStatus: 'approved', ...(query.featured === 'true' ? { verifications: { some: { status: 'approved' } } } : {}) },
-  }, include: { mediaAsset: { select: { durationMs: true } },
-    tracks: { where: { removedAt: null, mediaAsset: playable }, orderBy: { trackNumber: 'asc' }, select: { id: true, title: true, trackNumber: true, city: true, genreTags: true, mediaAsset: { select: { durationMs: true } } } },
+  }, include: { mediaAsset: { select: { id: true, durationMs: true } },
+    tracks: { where: { removedAt: null, mediaAsset: playable }, orderBy: { trackNumber: 'asc' }, select: { id: true, title: true, trackNumber: true, city: true, genreTags: true, mediaAsset: { select: { id: true, durationMs: true } } } },
     ...songAccess(userId || ''),
     creator: { select: { name: true, creatorProfile: true, verifications: { where: { status: 'approved' }, select: { id: true } } } } } });
   const result = page(rows, query.limit);
@@ -41,7 +41,7 @@ previewsRouter.get('/previews', ensureDatabase, async (req, res) => {
     const songs = row.tracks.length ? [...row.tracks].sort((a, b) => Number(b.id === row.featuredTrackId) - Number(a.id === row.featuredTrackId))
       : [{ id: null, title: row.title, city: row.city, genreTags: row.genreTags, mediaAsset: row.mediaAsset }];
     return songs.filter(song => (!query.genre || song.genreTags.includes(query.genre)) &&
-      (!query.city || song.city?.toLowerCase() === query.city.toLowerCase())).map(song => ({ releaseId: row.id, priceCents: row.priceCents, trackId: song.id, title: song.title, creatorId: row.creatorId,
+      (!query.city || song.city?.toLowerCase() === query.city.toLowerCase())).map(song => ({ recordingId: song.mediaAsset?.id, releaseId: row.id, priceCents: row.priceCents, trackId: song.id, title: song.title, creatorId: row.creatorId,
       ...(row.type === 'album' || row.type === 'ep' ? { releaseType: row.type, releaseTitle: row.title, tracks } : {}),
       artist: row.creator.creatorProfile?.displayName ?? row.creator.name, verified: !!row.creator.verifications.length, syncEnabled: row.syncEnabled,
       coverUrl: row.coverUrl, city: song.city,

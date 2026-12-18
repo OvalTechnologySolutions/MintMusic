@@ -14,6 +14,7 @@ export interface PreviewQuery {
   limit?: number;
 }
 export interface PreviewItem extends ReleaseMedia {
+  recordingId?: string;
   priceCents: number;
   releaseType?: 'ep' | 'album';
   releaseTitle?: string;

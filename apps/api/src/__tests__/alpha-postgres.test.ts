@@ -202,7 +202,7 @@ describe.runIf(Boolean(database))('isolated alpha database', () => {
     for (const track of tracks) await request(app).put(like + track.id).set(headers()).expect(200);
     expect((await get('collection/likes')).body.items).toHaveLength(3);
     await request(app).delete(like + tracks[0].id).set(headers()).expect(200);
-    expect((await get('collection/likes')).body.items[0].trackId).toBe(tracks[1].id);
+    expect((await get('collection/likes')).body.items[0]).toMatchObject({ trackId: tracks[1].id, type: 'single' });
   });
   it('publishes physical announcements only for an approved artist’s own release', async () => {
     const post = { type: 'announcement', body: 'Physical drop · Dawn · Vinyl · $25.00',
@@ -531,6 +531,29 @@ describe.runIf(Boolean(database))('isolated alpha database', () => {
     expect([201, 422]).toContain(progress.status);
     expect(await db.playbackSession.count({ where: { userId: buyer, kind: 'full', closedAt: null } })).toBe(1);
   });
+  it('keeps a delayed first listen after a fast skip without reopening the session or crediting payouts', async () => {
+    const releaseId = 'lagos-alte-album';
+    const [first, second] = await db.track.findMany({ where: { releaseId } });
+    const start = async (trackId: string) => (await purchase('playback/sessions', { releaseId, trackId }).expect(200)).body.sessionId;
+    const sessionId = await start(first.id);
+    const nextId = await start(second.id);
+    const history = async () => (await get('collection/history').expect(200)).body.items;
+    expect(await history()).not.toContainEqual(expect.objectContaining({ id: sessionId }));
+    const payload = { sessionId, eventId: randomUUID(), eventType: 'start', cumulativeMs: 500 };
+    await purchase('collection/plays', payload, seller).expect(422);
+    await purchase('collection/plays', { ...payload, cumulativeMs: 0 }).expect(422);
+    const { body } = await purchase('collection/plays', payload).expect(201);
+    expect(body.acceptedMs).toBeGreaterThan(0);
+    expect(body.payoutEligible).toBe(false);
+    expect((await history())[0]).toMatchObject({ id: sessionId, trackId: first.id });
+    expect(await history()).not.toContainEqual(expect.objectContaining({ id: nextId }));
+    expect(await db.playEvent.findFirst({ where: { sessionId } })).toMatchObject({ eligibleMs: 0, exclusionReason: 'late_start' });
+    expect(await db.playbackSession.findFirst({ where: { userId: buyer, kind: 'full', closedAt: null } })).toMatchObject({ id: nextId });
+    await purchase('collection/plays', payload).expect(200);
+    await purchase('collection/plays', { ...payload, eventId: randomUUID() }).expect(422);
+    await db.playbackSession.update({ where: { id: nextId }, data: { closedAt: new Date(Date.now() - 16000) } });
+    await purchase('collection/plays', { ...payload, sessionId: nextId, eventId: randomUUID() }).expect(422);
+  });
   it('charges once per song and keeps other album tracks locked', async () => {
     const releaseId = 'lagos-alte-album';
     const path = 'drops/' + releaseId + '/purchase';
@@ -564,26 +587,39 @@ describe.runIf(Boolean(database))('isolated alpha database', () => {
     await purchase(path, { trackId: other.id }, seller).expect(201);
     expect(await balance()).toBe(before - 500000n);
   });
-  it('shows distinct full recordings only, newest play first', async () => {
+  it('shows played previews and full tracks once per recording, newest listen first', async () => {
     const history = async (user = buyer) => (await get('collection/history', user).expect(200)).body.items;
-    const start = async (body: object) => (await purchase('playback/sessions', body).expect(200)).body.sessionId;
-    const report = (sessionId: string, cumulativeMs: number) =>
+    const start = async (body: object) => (await purchase('playback/sessions', body).expect(200)).body;
+    const report = (sessionId: string, cumulativeMs = 100) =>
       purchase('collection/plays', { sessionId, eventId: randomUUID(), cumulativeMs }).expect(201);
-    const preview = await start({ releaseId: 'lagos-alte-0', kind: 'preview' });
-    expect(await history()).not.toContainEqual(expect.objectContaining({ id: preview }));
-    await report(preview, 100);
-    await report(preview, 200);
+    const locked = { releaseId: 'tokyo-jazz-2', kind: 'preview' };
+    const preview = await start(locked);
+    expect(await history()).not.toContainEqual(expect.objectContaining({ id: preview.sessionId }));
+    await report(preview.sessionId);
+    await report(preview.sessionId, 200);
+    expect((await history())[0]).toMatchObject({ id: preview.sessionId, ...locked });
     const releaseId = 'lagos-alte-album';
-    const track = await db.track.findFirstOrThrow({ where: { releaseId } });
+    const track = await db.track.findFirstOrThrow({ where: { releaseId, trackNumber: 3 } });
     const full = await start({ releaseId, trackId: track.id });
-    await report(full, 100);
+    await report(full.sessionId);
     const replay = await start({ releaseId, trackId: track.id });
-    await report(replay, 100);
+    await report(replay.sessionId);
+    const repeat = await start(locked);
+    await report(repeat.sessionId);
     const rows = await history();
-    expect(rows[0]).toMatchObject({ id: replay, trackId: track.id, title: track.title, kind: 'full' });
-    expect(rows).not.toContainEqual(expect.objectContaining({ kind: 'preview' }));
-    expect(rows).not.toContainEqual(expect.objectContaining({ id: full }));
-    expect(await history(seller)).not.toContainEqual(expect.objectContaining({ id: preview }));
+    expect(rows[0]).toMatchObject({ id: repeat.sessionId, ...locked });
+    expect(rows[1]).toMatchObject({ id: replay.sessionId, trackId: track.id, title: track.title, kind: 'full' });
+    expect(rows).not.toContainEqual(expect.objectContaining({ id: full.sessionId }));
+    expect(rows).not.toContainEqual(expect.objectContaining({ id: preview.sessionId }));
+    expect(await history(seller)).not.toContainEqual(expect.objectContaining({ id: repeat.sessionId }));
+
+    // A later preview of the same master on another release must not replace full access.
+    const alias = await start({ releaseId: 'lagos-alte-2', kind: 'preview' });
+    expect(alias.recordingId).toBe(replay.recordingId);
+    await report(alias.sessionId);
+    const merged = await history();
+    expect(merged[0]).toMatchObject({ releaseId, trackId: track.id, kind: 'full' });
+    expect(merged.filter((row: { recordingId: string }) => row.recordingId === alias.recordingId)).toHaveLength(1);
   });
   it('separates sponsored passes, checks upgrade prices and gives the combined code both views', async () => {
     await db.alphaRateLimit.deleteMany();
@@ -668,7 +704,12 @@ describe.runIf(Boolean(database))('isolated alpha database', () => {
     const releaseId = 'tokyo-jazz-1';
     const balance = async () => (await get('wallet')).body.spendingMicros;
     const before = await balance();
+    const preview = (await purchase('playback/sessions', { releaseId, kind: 'preview' }).expect(200)).body;
+    await purchase('collection/plays', { sessionId: preview.sessionId, eventId: randomUUID(), cumulativeMs: 100 }).expect(201);
+    const historyItem = async () => (await get('collection/history')).body.items.find((row: { releaseId: string }) => row.releaseId === releaseId);
+    expect(await historyItem()).toMatchObject({ kind: 'preview' });
     const { body } = await purchase('drops/' + releaseId + '/purchase').expect(201);
+    expect(await historyItem()).toMatchObject({ kind: 'full' });
     const itemId = body.purchase.id;
     const visibility = (kind: string, itemId: string, hidden: boolean, user = buyer) =>
       request(app).put('/v1/collection/item').set(headers(user)).send({ kind, itemId, hidden });
@@ -694,6 +735,7 @@ describe.runIf(Boolean(database))('isolated alpha database', () => {
     await refund(25, key).expect(201);
     await refund(25, key).expect(201);
     await refund(25).expect(404);
+    expect(await historyItem()).toMatchObject({ kind: 'preview' });
     expect((await get('alpha/profile')).body.profile.favoriteSongs).toEqual([]);
     await saveProfile(buyer, { favoriteSongs }).expect(400);
     expect(await balance()).toBe(before);

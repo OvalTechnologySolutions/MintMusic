@@ -117,7 +117,7 @@ function SongRows({ results, player }: { results: ReturnType<typeof searchCatalo
         const city = track.city ?? release.city;
         const genres = track.genres?.length ? track.genres : release.genres;
         const { title, trackId } = track;
-        const kind = player.purchased.has(songKey({ releaseId, trackId })) ? 'full' : track.kind;
+        const kind = player.unlocked.has(songKey({ releaseId, trackId })) ? 'full' : track.kind;
         return <button key={releaseId + ':' + trackId} disabled={!kind}
           aria-current={player.session?.releaseId === releaseId && player.session.trackId == trackId ? 'true' : undefined}
           onClick={() => player.playQueue(queue, queue.findIndex(row => row.releaseId === releaseId && row.trackId === trackId))}>

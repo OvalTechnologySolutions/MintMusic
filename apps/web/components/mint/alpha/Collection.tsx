@@ -1,7 +1,7 @@
 'use client';
 
 import { useSearchParams } from 'next/navigation';
-import { api, price, replacePageOption, type Checkout } from './client';
+import { api, price, replacePageOption, songKey, type Checkout } from './client';
 import { useRef, useState } from 'react';
 import { CoverArt } from '../player/CoverArt';
 import { ReleaseExtras } from './ReleaseExtras';
@@ -90,7 +90,9 @@ export function Collection({ items: all, player, inspect, remove, liked, setLike
           { kind: 'like', itemId: item.releaseId, trackId: item.trackId ?? undefined } :
           { kind: item.giftId ? 'gift' : 'purchase', itemId: item.giftId ?? item.purchaseId };
         const hasTracks = !edition && !!item.tracks?.length;
-        const kind = edition ? 'Item' : item.type === 'preview' ? 'Liked · 20s preview' : item.type === 'ep' ? 'EP' : hasTracks ? 'Album' : 'Song';
+        const kind = edition ? 'Item' : 'savedAt' in item ?
+          (item.type === 'single' || player.unlocked.has(songKey(item)) ? 'Liked · Full track' : 'Liked · 20s preview') :
+          item.type === 'ep' ? 'EP' : hasTracks ? 'Album' : 'Song';
         const added = edition ? item.acquiredAt : 'savedAt' in item ? item.savedAt : item.purchasedAt;
         const title = edition ? item.title : item.title.replace(item.creatorName + ' — ', '');
         const start = edition ? -1 : queue.findIndex(track =>

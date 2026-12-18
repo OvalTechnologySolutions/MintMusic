@@ -17,7 +17,7 @@ export interface CollectionItem extends ReleaseMedia {
   purchasedAt: string;
 }
 
-export type LikedSong = Omit<CollectionItem, 'purchasedAt'> & { type: 'preview'; savedAt: string };
+export type LikedSong = Omit<CollectionItem, 'purchasedAt'> & { type: 'preview' | 'single'; savedAt: string };
 
 export interface PlaybackTokenRequest {
   releaseId: string;
@@ -27,6 +27,7 @@ export interface PlaybackTokenRequest {
 }
 
 export interface PlaybackTokenResponse {
+  recordingId?: string;
   previewStartMs: number;
   sessionId: string;
   streamUrl: string;

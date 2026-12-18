@@ -38,27 +38,28 @@ async function allPages<Item>(path: string, signal: AbortSignal) {
   return { items };
 }
 
-export function usePages<Item>(path: string, revision: number) {
+export function usePages<Item>(path: string | null, revision: number) {
   return useData<Page<Item>>(path, revision, allPages<Item>);
 }
 
 export function useData<Result>(path: string | null, revision: string | number = 0,
-  load?: (path: string, signal: AbortSignal) => Promise<Result>) {
+  load?: (path: string, signal: AbortSignal) => Promise<Result>, keepPrevious = false) {
   const [retry, setRetry] = useState(0);
   const key = JSON.stringify([path, revision, retry]);
-  const [state, setState] = useState<{ key: string; data?: Result; error?: Error }>();
+  const [state, setState] = useState<{ key: string; path: string; data?: Result; error?: Error }>();
   useEffect(() => {
     if (!path) return;
     const cancel = new AbortController();
     const request = load ? load(path, cancel.signal) : api<Result>(path, undefined, { signal: cancel.signal });
     request.then(data => {
-      if (!cancel.signal.aborted) setState({ key, data });
+      if (!cancel.signal.aborted) setState({ key, path, data });
     }).catch(error => {
-      if (!cancel.signal.aborted) setState({ key, error });
+      if (!cancel.signal.aborted) setState({ key, path, error });
     });
     return () => cancel.abort();
   }, [path, key, load]);
-  return { ...(state?.key === key ? state : {}), retry: () => setRetry(value => value + 1) };
+  const previous: { data?: Result; error?: Error } = keepPrevious && state?.path === path ? { data: state.data } : {};
+  return { ...(state?.key === key ? state : previous), retry: () => setRetry(value => value + 1) };
 }
 
 export type Song = { releaseId: string; trackId?: string | null; title: string };

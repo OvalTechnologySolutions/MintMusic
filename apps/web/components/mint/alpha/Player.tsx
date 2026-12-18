@@ -1,15 +1,48 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
-import type { PlaybackTokenResponse, LikedSong } from '@mintmusic/shared';
-import { api, songKey, useData, type Song } from './client';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { PlaybackTokenResponse, LikedSong, PreviewItem } from '@mintmusic/shared';
+import { api, ApiFailure, songKey, useData, usePages, type Song } from './client';
 import { listenedMs, prepareContinuation } from './continuation';
 
 export type Selection = Song & { fromCollection?: boolean; priceCents?: number; artist?: string; coverUrl?: string | null };
 export type QueueTrack = Selection & { kind: 'preview' | 'full' };
 type Session = QueueTrack & PlaybackTokenResponse;
+export type Listen = QueueTrack & { id: string; recordingId?: string; createdAt: string };
 
-export function usePlayer(collector = true) {
+async function reportProgress(sessionId: string, cumulativeMs: number, first: boolean) {
+  const body = { sessionId, eventId: crypto.randomUUID(), cumulativeMs, eventType: first ? 'start' : 'progress' };
+  const send = () => api<{ acceptedMs: number; recorded: boolean }>('collection/plays', body, { keepalive: true });
+  try { return await send(); }
+  catch (error) {
+    if (!first || (error instanceof ApiFailure && error.status < 500)) throw error;
+    // A lost response may have committed. Reuse the event ID so a retry can't count twice.
+    return send();
+  }
+}
+
+// A master can appear on several releases. Always request the actual owned
+// release and track, never use one purchase to authorize another release.
+export function playbackAccess(catalog: Pick<PreviewItem, 'releaseId' | 'trackId' | 'recordingId' | 'fullAccess'>[], purchases: Set<string>) {
+  const unlocked = new Set(purchases);
+  const recordings = new Map<string, Pick<Song, 'releaseId' | 'trackId'>>();
+  const alternatives = new Map<string, Pick<Song, 'releaseId' | 'trackId'>>();
+  for (const row of catalog) {
+    if (row.fullAccess === 'owned') unlocked.add(songKey(row));
+    if (row.recordingId && unlocked.has(songKey(row))) {
+      recordings.set(row.recordingId, { releaseId: row.releaseId, trackId: row.trackId });
+    }
+  }
+  for (const row of catalog) {
+    const owned = row.recordingId && recordings.get(row.recordingId);
+    if (!owned || unlocked.has(songKey(row))) continue;
+    alternatives.set(songKey(row), owned);
+    unlocked.add(songKey(row));
+  }
+  return { unlocked, alternatives };
+}
+
+export function usePlayer(collector = true, revision = 0) {
   const preview = useRef<HTMLAudioElement>(null);
   const full = useRef<HTMLAudioElement>(null);
   const audio = useRef<HTMLAudioElement>(null);
@@ -18,11 +51,14 @@ export function usePlayer(collector = true) {
   const retryFull = useRef<{ song: QueueTrack; prepared?: PlaybackTokenResponse } | null>(null);
   const [needsRetry, setNeedsRetry] = useState(false);
   const [purchased, setPurchased] = useState(new Set<string>());
+  const previews = usePages<PreviewItem>(collector ? 'previews' : null, revision);
+  const { unlocked, alternatives } = useMemo(() => playbackAccess(previews.data?.items ?? [], purchased), [previews.data, purchased]);
   const active = useRef<Session | null>(null);
   const pending = useRef<AbortController | null>(null);
   const last = useRef(0);
   const [historyRevision, setHistoryRevision] = useState(0);
-  const reported = useRef<string | null>(null);
+  const [recentListen, setRecentListen] = useState<Listen | null>(null);
+  const reported = useRef(new WeakSet<Session>());
   const [session, setSession] = useState<Session | null>(null);
   const [playing, setPlaying] = useState(false);
   const [error, setError] = useState('');
@@ -55,15 +91,22 @@ export function usePlayer(collector = true) {
     const current = active.current;
     const cumulativeMs = audio.current ? listenedMs(audio.current) : 0;
     if (!collector || !current || cumulativeMs <= last.current) return;
+    const first = last.current === 0;
     last.current = cumulativeMs;
-    void api<{ acceptedMs: number }>('collection/plays', { sessionId: current.sessionId, eventId: crypto.randomUUID(), cumulativeMs }, { keepalive: true })
-      .then(({ acceptedMs }) => {
-        if (current.kind === 'full' && acceptedMs > 0 && reported.current !== current.sessionId) {
-          reported.current = current.sessionId;
+    if (first) {
+      const { sessionId, recordingId, releaseId, trackId, title, artist, coverUrl, priceCents, kind } = current;
+      setRecentListen({ id: sessionId, recordingId, releaseId, trackId, title, artist, coverUrl, priceCents, kind, createdAt: new Date().toISOString() });
+    }
+    void reportProgress(current.sessionId, cumulativeMs, first)
+      .then(({ acceptedMs, recorded }) => {
+        if ((acceptedMs > 0 || !recorded) && !reported.current.has(current)) {
+          reported.current.add(current);
           setHistoryRevision(value => value + 1);
         }
       })
-      .catch(() => { if (active.current === current) setError('Progress could not be recorded.'); });
+      .catch(() => {
+        if (active.current === current && !reported.current.has(current)) setError('Progress could not be recorded.');
+      });
   }, [collector]);
   const stop = useCallback(() => {
     cancelAdvance();
@@ -94,12 +137,15 @@ export function usePlayer(collector = true) {
   useEffect(() => {
     const elements = [preview.current, full.current];
     const interval = setInterval(report, 5000);
+    const onVisibilityChange = () => { if (document.hidden) report(); };
+    document.addEventListener('visibilitychange', onVisibilityChange);
     window.addEventListener('pagehide', report);
     return () => {
       pending.current?.abort();
       window.clearTimeout(timer.current);
       elements.forEach(element => element?.pause());
       clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('pagehide', report);
     };
   }, [report]);
@@ -164,10 +210,12 @@ export function usePlayer(collector = true) {
 
   const playQueue = useCallback(async (tracks: QueueTrack[], index: number, loop = false) => {
     const position = loop ? wrap(index, tracks.length) : index;
-    const song = tracks[position];
-    if (!song) return;
-    // Saved likes always start as previews, including after a purchase.
-    const kind = !song.fromCollection && purchased.has(songKey(song)) ? 'full' : song.kind;
+    const requested = tracks[position];
+    if (!requested) return;
+    // A queue (including Liked) may have been built before checkout.
+    const key = songKey(requested);
+    const song = { ...requested, ...alternatives.get(key) };
+    const kind = unlocked.has(key) ? 'full' : song.kind;
     const previous = active.current;
     const continuing = previous && kind === 'full' && songKey(previous) === songKey(song) && !audio.current?.error &&
       (previous.kind === 'preview' || !audio.current?.ended);
@@ -200,7 +248,7 @@ export function usePlayer(collector = true) {
     } catch (reason) {
       if (!controller.signal.aborted) setError(reason instanceof DOMException ? 'Press play in the player to start audio.' : (reason as Error).message);
     }
-  }, [expand, purchased, stop]);
+  }, [expand, unlocked, alternatives, stop]);
 
   function ended() {
     const current = active.current;
@@ -232,6 +280,7 @@ export function usePlayer(collector = true) {
   function collected(song: Song) {
     const key = songKey(song);
     setPurchased(keys => new Set(keys).add(key));
+    likes.retry();
     if (reviewKey.current !== key) return;
     reviewKey.current = null;
     const current = active.current;
@@ -298,7 +347,12 @@ export function usePlayer(collector = true) {
   function deck(kind: Session['kind']) {
     return <audio ref={kind === 'preview' ? preview : full} loop={repeat} playsInline preload="auto"
       onLoadedMetadata={event => { if (event.currentTarget === audio.current) setDuration(event.currentTarget.duration); }}
-      onTimeUpdate={event => { if (event.currentTarget === audio.current) setElapsed(event.currentTarget.currentTime); }}
+      onTimeUpdate={event => {
+        if (event.currentTarget !== audio.current) return;
+        setElapsed(event.currentTarget.currentTime);
+        // A loaded stream or a seek alone has no played range.
+        if (last.current === 0) report();
+      }}
       onPlaying={event => {
         if (event.currentTarget !== audio.current) return;
         cancelAdvance();
@@ -310,8 +364,8 @@ export function usePlayer(collector = true) {
       onError={event => { if (event.currentTarget === audio.current) setError('Audio unavailable. Try starting the track again.'); }} />;
   }
   const player = <>{deck('preview')}{deck('full')}</>;
-  return { player, historyRevision, session, playing, playQueue, stop, queue, position, selection, toggle, seek, radio,
-    review, cancelReview, collected, purchased, clearPurchases: () => { stop(); setPurchased(new Set()); }, needsRetry, retryPlayback,
+  return { player, historyRevision, recentListen, session, playing, playQueue, stop, queue, position, selection, toggle, seek, radio,
+    review, cancelReview, collected, unlocked, alternatives, previews, clearPurchases: () => { stop(); setPurchased(new Set()); likes.retry(); }, needsRetry, retryPlayback,
     elapsed, duration, waiting, countdown, repeat, toggleRepeat, error, likes, like, saving };
 }
 export function wrap(index: number, length: number) {
