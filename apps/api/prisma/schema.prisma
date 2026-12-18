@@ -1143,6 +1143,9 @@ model AlphaRateLimit {
 model ListenerProfile {
   userId String @id @map("user_id")
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  username String? @unique
+  city String @default("")
+  favoriteSongs String[] @default([]) @map("favorite_songs")
   bio String
   photo String?
   genres String[]

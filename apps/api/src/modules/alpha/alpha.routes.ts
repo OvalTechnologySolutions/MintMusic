@@ -4,7 +4,7 @@ import { randomBytes, createHmac } from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
 import { env } from '../../config/env.js';
-import { ForbiddenError, NotFoundError } from '../../lib/errors.js';
+import { AppError, ConflictError, ForbiddenError, NotFoundError } from '../../lib/errors.js';
 import { getPrisma } from '../../lib/prisma.js';
 import { actor, id, member, page, pageQuery, paging, rateLimit, reviewer, slug, text, user } from '../../middleware/alpha.js';
 import { environment, fund, hash, sandboxOnly, serializable, type Tx } from '../../services/ledger.js';
@@ -211,22 +211,66 @@ alphaRouter.patch('/admin/alpha/feedback/:id', ...reviewer, async (req, res) => 
 });
 
 const listenerProfile = z.object({
+  username: z.string().trim().toLowerCase().regex(/^[a-z0-9_]{3,30}$/).nullable().optional(),
+  city: z.string().trim().max(100).optional(),
+  favoriteSongs: z.array(z.string().regex(/^[a-zA-Z0-9_-]{1,128}:[a-zA-Z0-9_-]{0,128}$/))
+    .max(5).refine(values => new Set(values).size === values.length).optional(),
   bio: z.string().trim().max(500),
   photo: z.string().max(350000).regex(/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+=*$/).nullable(),
   genres: z.array(text(80)).max(50),
   links: z.array(z.string().url().startsWith('https://').max(512)).max(5),
-  artists: z.array(text(100)).max(5),
+  // Older alpha clients may still submit this field.
+  artists: z.array(text(100)).max(5).optional(),
 }).strict();
 
+// Match the collection's release:track keys. An album grants every track, while
+// a single-track purchase or gift only grants that recording.
+async function visibleFavorites(db: Tx, userId: string, keys: string[]) {
+  if (!keys.length) return [];
+  const releaseId = { in: keys.map(key => key.split(':')[0]) };
+  const [purchases, gifts] = await Promise.all([
+    db.purchase.findMany({ where: { collectorId: userId, releaseId, hidden: false },
+      select: { releaseId: true, songKey: true, release: { select: { tracks: { select: { id: true } } } } } }),
+    db.songGift.findMany({ where: { claimedById: userId, releaseId, hidden: false, trackId: { not: null },
+      release: { purchases: { none: { collectorId: userId, songKey: '' } } } },
+      select: { releaseId: true, trackId: true } }),
+  ]);
+  const owned = new Set(gifts.map(gift => gift.releaseId + ':' + gift.trackId));
+  for (const purchase of purchases) {
+    const tracks = purchase.release.tracks;
+    if (!tracks.length && !purchase.songKey) owned.add(purchase.releaseId + ':');
+    for (const track of tracks) {
+      if (!purchase.songKey || purchase.songKey === track.id) owned.add(purchase.releaseId + ':' + track.id);
+    }
+  }
+  return keys.filter(key => owned.has(key));
+}
+
 alphaRouter.get('/alpha/profile', ...member, async (req, res) => {
-  const profile = await (await getPrisma()).listenerProfile.findUnique({ where: { userId: actor(req) } });
+  const db = await getPrisma();
+  const profile = await db.listenerProfile.findUnique({ where: { userId: actor(req) } });
+  if (profile) profile.favoriteSongs = res.locals.alphaAccess?.collector === false ? [] :
+    await visibleFavorites(db, profile.userId, profile.favoriteSongs);
   res.json({ profile });
 });
 alphaRouter.put('/alpha/profile', ...member, async (req, res) => {
   const data = listenerProfile.parse(req.body);
   const userId = actor(req);
-  const profile = await (await getPrisma()).listenerProfile.upsert({ where: { userId }, create: { userId, ...data }, update: data });
-  res.json({ profile });
+  const db = await getPrisma();
+  if (data.favoriteSongs?.length) {
+    if (res.locals.alphaAccess?.collector === false) throw new ForbiddenError('Collector access required.');
+    const valid = await visibleFavorites(db, userId, data.favoriteSongs);
+    if (valid.length !== data.favoriteSongs.length) throw new AppError('Choose visible songs from your collection.');
+  }
+  try {
+    const profile = await db.listenerProfile.upsert({ where: { userId }, create: { userId, artists: [], ...data }, update: data });
+    res.json({ profile });
+  } catch (error) {
+    if (error && typeof error === 'object' && 'code' in error && error.code === 'P2002') {
+      throw new ConflictError('That username is taken. Try another one.');
+    }
+    throw error;
+  }
 });
 
 alphaRouter.post('/alpha/demo-register', ...member, async (req, res) => {

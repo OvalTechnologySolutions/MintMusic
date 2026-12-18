@@ -229,7 +229,15 @@
   .alpha .mint-profile { padding: 18px; }
   .alpha .mint-profile .alpha-row { justify-content: flex-start; gap: 6px; }
 }
-.mint-profile .mint-portrait + h2 { flex: 1; min-width: 0; }
+.mint-profile :is(.profile-identity, .profile-photo-controls) { flex: 1 1 150px; min-width: 0; }
+.mint-profile .profile-identity :is(h2, p) { margin: 4px 0; }
+.alpha .mint-profile input[type=file] { display: none; }
+.mint-profile :is(.profile-photo-controls, label) > span { color: #bcc5c4; font-size: 13px; }
+.mint-profile .profile-song { display: flex; gap: 8px; align-items: center; margin: 8px 0; }
+.profile-song span:first-child { color: #9adbbd; }
+.profile-song span:nth-child(2) { flex: 1; min-width: 0; }
+.alpha .profile-song button { padding: 8px; min-width: 44px; }
+.alpha .mint-profile select { width: 100%; margin-top: 8px; text-overflow: ellipsis; }
 
 .mint-atmosphere {
   position: fixed; inset: 0; pointer-events: none; z-index: -1;

@@ -86,13 +86,16 @@ artistPageRouter.patch('/artist-page', ...creator, async (req, res) => {
 
 artistPageRouter.get('/artist-page/songs', ...creator, async (req, res) => {
   const db = await getPrisma();
-  const releases = await db.release.findMany({
-    where: { creatorId: actor(req), published: true }, orderBy: { publishedAt: 'desc' },
-    select: { id: true, title: true, mediaAssetId: true, purchases: { select: { collectorId: true, songKey: true } }, _count: { select: { likedSongs: true, purchases: true, downloads: true } },
-      tracks: { where: { removedAt: null }, orderBy: { trackNumber: 'asc' }, select: { id: true, title: true,
-        gifts: { where: { claimedById: { not: null } }, select: { claimedById: true } }, _count: { select: { saves: true, downloads: true } } } } },
-  });
-  res.json({ songs: releases.flatMap(row => row.tracks.length ? row.tracks.map(track => ({
+  const [followerCount, releases] = await Promise.all([
+    db.follow.count({ where: { creatorId: actor(req) } }),
+    db.release.findMany({
+      where: { creatorId: actor(req), published: true }, orderBy: { publishedAt: 'desc' },
+      select: { id: true, title: true, mediaAssetId: true, purchases: { select: { collectorId: true, songKey: true } }, _count: { select: { likedSongs: true, purchases: true, downloads: true } },
+        tracks: { where: { removedAt: null }, orderBy: { trackNumber: 'asc' }, select: { id: true, title: true,
+          gifts: { where: { claimedById: { not: null } }, select: { claimedById: true } }, _count: { select: { saves: true, downloads: true } } } } },
+    }),
+  ]);
+  res.json({ followerCount, songs: releases.flatMap(row => row.tracks.length ? row.tracks.map(track => ({
     id: track.id, title: track.title, release: row.title, saves: track._count.saves,
     collects: new Set([...row.purchases.filter(p => !p.songKey || p.songKey === track.id).map(p => p.collectorId), ...track.gifts.map(g => g.claimedById)]).size, downloads: track._count.downloads,
   })) : row.mediaAssetId ? [{ id: row.id, title: row.title, release: '', saves: row._count.likedSongs,

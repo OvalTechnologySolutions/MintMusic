@@ -149,7 +149,7 @@ export function Account({ children, context, reload, refresh, checkout, revision
 }
 
 export function Artist({ fixture, revision, pro, plans }: { fixture: boolean; revision: number; pro: boolean; plans: () => void }) {
-  const songs = useData<{ songs: { id: string; title: string; release: string; saves: number; collects: number; downloads: number }[] }>('artist-page/songs', revision);
+  const songs = useData<{ followerCount: number; songs: { id: string; title: string; release: string; saves: number; collects: number; downloads: number }[] }>('artist-page/songs', revision);
   const earnings = useData<WalletEarnings>('analytics/earnings', revision);
   const demand = useData<DemandMetrics>(pro ? 'analytics/heatmap' : null, revision);
   const epk = useData<{ epk: EpkInput }>('epks/me');
@@ -158,7 +158,11 @@ export function Artist({ fixture, revision, pro, plans }: { fixture: boolean; re
   const [notice, setNotice] = useState('');
   if (earnings.error instanceof ApiFailure && earnings.error.status === 403) return <p>Artist tools require an approved creator account.</p>;
   return <><h1>Artist Dashboard</h1>{fixture && <p>Sandbox artist · Indigo Garden</p>}
-    <article className="song-stats"><h2>Your songs</h2>
+    <article className="song-stats">
+      <div className="collection-heading">
+        <h2>Your songs</h2>
+        {songs.data?.followerCount != null && <span className="alpha-badge">{songs.data.followerCount.toLocaleString()} {songs.data.followerCount === 1 ? 'follower' : 'followers'}</span>}
+      </div>
       <Status resource={songs} />
       {songs.data && (songs.data.songs.length ? <table>
         <thead><tr><th>Song</th><th>Saves</th><th>Collects</th><th>Downloads</th></tr></thead>

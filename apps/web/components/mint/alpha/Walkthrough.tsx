@@ -5,11 +5,11 @@ const steps = {
   Discover: ['Find your sound', 'Try an artist, song, genre or city. Play a result to hear it in the same player.'],
   Collection: ['Keep your favorites', 'Liked songs play a 20-second preview. Play the full songs you collect from Owned.'],
   Market: ['Explore limited editions', 'Open an edition to see its artwork, price and how many are left.'],
-  'Artist Dashboard': ['Meet your Artist Dashboard', 'Review earnings and manage your press kit here.'],
+  'Artist Dashboard': ['Meet your Artist Dashboard', 'Check your follower count, review earnings and manage your press kit here.'],
   'Artist page': ['Your public page', 'Preview your page as a collector. Add links, choose which drops to show and set your previews.'],
   'Drop music': ['Share a release', 'Choose a single, EP or album. Add your cover art and pick a 20-second preview for Discover.'],
   'Merch & physical': ['Set up a merch drop', 'Link vinyl, CDs or merch to a published release and add a link to your shop.'],
-  Account: ['Make it yours', 'Tap the avatar beside your balance to add a photo and favorite artists. Replay this tour anytime in Account.'],
+  Account: ['Make it yours', 'Tap the avatar beside your balance to set your username, add a photo and city, and feature songs from your collection. Replay this tour anytime in Account.'],
 };
 
 type Tab = keyof typeof steps;

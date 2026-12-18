@@ -21,6 +21,8 @@ let disconnect: () => Promise<void>;
 const purchase = (path: string, body: object = {}, userId = buyer, key: string = randomUUID()) =>
   request(app).post(`/v1/${path}`).set(headers(userId)).set('Idempotency-Key', key).send(body);
 const get = (path: string, userId = buyer) => request(app).get(`/v1/${path}`).set(headers(userId));
+const saveProfile = (userId: string, fields: object) => request(app).put('/v1/alpha/profile').set(headers(userId))
+  .send({ bio: '', genres: [], links: [], photo: null, ...fields });
 const seed = () => execFileSync(process.execPath, ['../../node_modules/tsx/dist/cli.mjs', 'prisma/seed-alpha.ts'], { cwd: api });
 
 describe.runIf(Boolean(database))('isolated alpha database', () => {
@@ -58,6 +60,38 @@ describe.runIf(Boolean(database))('isolated alpha database', () => {
     expect((await get('alpha/profile', artist)).body.profile).toBeNull();
     await save({ ...data, artists: Array(6).fill('artist') }).expect(400);
     await save({ ...data, links: ['javascript:invalid'] }).expect(400);
+  });
+
+  it('allows username and city edits without changing public artist names', async () => {
+    const profile = { username: 'Sound_Fan', city: '  São Paulo  ' };
+    await saveProfile(buyer, profile).expect(200);
+    expect((await get('alpha/profile')).body.profile).toMatchObject({ username: 'sound_fan', city: 'São Paulo' });
+    await saveProfile(artist, { username: 'SOUND_FAN' }).expect(409);
+    await saveProfile(buyer, { username: 'x!' }).expect(400);
+    await saveProfile(buyer, { city: 'a'.repeat(101) }).expect(400);
+    await saveProfile(buyer, { username: 'renamed', city: '' }).expect(200);
+    const original = (await get('artist-pages/' + artist)).body.name;
+    await saveProfile(artist, profile).expect(200);
+    expect((await get('artist-pages/' + artist)).body.name).toBe(original);
+    await saveProfile(artist, { username: null }).expect(200);
+    expect((await get('alpha/profile', artist)).body.profile.username).toBeNull();
+    expect((await get('alpha/profile')).body.profile).toMatchObject({ username: 'renamed', city: '' });
+  });
+
+  it('keeps an ordered favorite five limited to unique songs in the signed-in collection', async () => {
+    const releaseId = 'lagos-alte-album';
+    const tracks = await db.track.findMany({ where: { releaseId }, orderBy: { trackNumber: 'desc' } });
+    const favoriteSongs = tracks.map(track => releaseId + ':' + track.id);
+    await saveProfile(buyer, { favoriteSongs }).expect(200);
+    await saveProfile(buyer, { city: 'Lagos' }).expect(200);
+    expect((await get('alpha/profile')).body.profile.favoriteSongs).toEqual(favoriteSongs);
+    await saveProfile(seller, { favoriteSongs }).expect(400);
+    await saveProfile(buyer, { favoriteSongs: [favoriteSongs[0], favoriteSongs[0]] }).expect(400);
+    await saveProfile(buyer, { favoriteSongs: [releaseId + ':'] }).expect(400);
+    await saveProfile(buyer, { favoriteSongs: [releaseId + ':wrong'] }).expect(400);
+    await saveProfile(buyer, { favoriteSongs: Array.from({ length: 6 }, (_, i) => 'song-' + i + ':') }).expect(400);
+    await saveProfile(buyer, { favoriteSongs: [] }).expect(200);
+    expect((await get('alpha/profile')).body.profile.favoriteSongs).toEqual([]);
   });
 
   it('lists album tracks with account-specific access', async () => {
@@ -514,6 +548,8 @@ describe.runIf(Boolean(database))('isolated alpha database', () => {
     expect(await balance()).toBe(before - 250000n);
     await purchase('playback/sessions', { releaseId, trackId: track.id }, seller).expect(200);
     await purchase('playback/sessions', { releaseId, trackId: other.id }, seller).expect(403);
+    await saveProfile(seller, { favoriteSongs: [releaseId + ':' + track.id] }).expect(200);
+    await saveProfile(seller, { favoriteSongs: [releaseId + ':' + other.id] }).expect(400);
     await get('collection/' + releaseId + '/download?trackId=' + other.id, seller).expect(404);
     await get('collection/' + releaseId + '/download?trackId=' + track.id, seller).expect(200);
     expect((await get('collection/check/' + releaseId + '?trackId=' + track.id, seller)).body.owned).toBe(true);
@@ -620,6 +656,8 @@ describe.runIf(Boolean(database))('isolated alpha database', () => {
     await purchase('drops/' + releaseId + '/purchase', { trackId: track.id }, 'creators').expect(409);
     await purchase('playback/sessions', { releaseId, trackId: track.id }, 'creators').expect(200);
     await purchase('playback/sessions', { releaseId, trackId: other.id }, 'creators').expect(403);
+    await saveProfile('creators', { favoriteSongs: [releaseId + ':' + track.id] }).expect(200);
+    await saveProfile('creators', { favoriteSongs: [releaseId + ':' + other.id] }).expect(400);
     await get('collection/' + releaseId + '/download?trackId=' + other.id, 'creators').expect(404);
     await get('collection/' + releaseId + '/download?trackId=' + track.id, 'creators').expect(200);
     const songs = (await get('artist-page/songs', artist)).body.songs;
@@ -635,10 +673,15 @@ describe.runIf(Boolean(database))('isolated alpha database', () => {
     const visibility = (kind: string, itemId: string, hidden: boolean, user = buyer) =>
       request(app).put('/v1/collection/item').set(headers(user)).send({ kind, itemId, hidden });
     await visibility('purchase', itemId, true, seller).expect(404);
+    const favoriteSongs = [releaseId + ':'];
+    await saveProfile(buyer, { favoriteSongs }).expect(200);
     await visibility('purchase', itemId, true).expect(200);
+    expect((await get('alpha/profile')).body.profile.favoriteSongs).toEqual([]);
+    await saveProfile(buyer, { favoriteSongs }).expect(400);
     expect((await get('collection')).body.items).toContainEqual(expect.objectContaining({ purchaseId: itemId, hidden: true, amountCents: 25 }));
     await purchase('playback/sessions', { releaseId }).expect(200);
     await visibility('purchase', itemId, false).expect(200);
+    expect((await get('alpha/profile')).body.profile.favoriteSongs).toEqual(favoriteSongs);
     const badge = (await get('market/editions/mine')).body.items[0];
     await visibility('edition', badge.id, true).expect(200);
     expect((await get('market/editions/mine')).body.items[0].hidden).toBe(true);
@@ -651,6 +694,8 @@ describe.runIf(Boolean(database))('isolated alpha database', () => {
     await refund(25, key).expect(201);
     await refund(25, key).expect(201);
     await refund(25).expect(404);
+    expect((await get('alpha/profile')).body.profile.favoriteSongs).toEqual([]);
+    await saveProfile(buyer, { favoriteSongs }).expect(400);
     expect(await balance()).toBe(before);
     await purchase('playback/sessions', { releaseId }).expect(403);
   });
@@ -675,9 +720,13 @@ describe.runIf(Boolean(database))('isolated alpha database', () => {
   });
   it('follows and unfollows from the public artist page', async () => {
     const target = 'artist-tokyo-jazz';
+    const followers = async () => (await get('artist-page/songs', target).expect(200)).body.followerCount;
+    expect(await followers()).toBe(0);
     await purchase('feed/follow/' + target).expect(201);
+    expect(await followers()).toBe(1);
     expect((await get('artist-pages/' + target)).body.following).toBe(true);
     await request(app).delete('/v1/feed/follow/' + target).set(headers()).expect(200);
     expect((await get('artist-pages/' + target)).body.following).toBe(false);
+    expect(await followers()).toBe(0);
   });
 });

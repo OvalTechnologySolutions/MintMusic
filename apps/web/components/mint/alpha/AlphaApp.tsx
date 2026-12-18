@@ -180,7 +180,7 @@ function Workspace({ context, reload, plans }: { context: Context; plans: () => 
   }
   return <div data-theme={theme} data-tour={touring ? tourTab : undefined} className={'alpha mint-workspace' + (tab === 'Mint Player' ? ' on-deck' : '')}><div className="mint-atmosphere mint-grain" aria-hidden />
     <header><MintMusicLogo size={32} /><small>{context.sandbox ? 'Alpha sandbox' : 'Alpha'} · {context.fixture ? 'Demo account' : context.cohort}</small>
-      <div className="mint-account"><ProfileButton setup={setup} onSaved={() => setProfileVersion(version => version + 1)} user={profile.data?.user} revision={revision} />
+      <div className="mint-account"><ProfileButton collection={access.collector ? collection : null} setup={setup} onSaved={() => setProfileVersion(version => version + 1)} user={profile.data?.user} revision={revision} />
       <button onClick={() => setTab('Account')}>{wallet.data ? formatUsdMicros(wallet.data.spendingMicros) : 'Wallet'} ↗</button></div></header>
     {access.both && <div className="alpha-mode"><small>{artist ? 'Artist' : 'Collector'} view</small>
       <button onClick={switchView}>Switch to {artist ? 'collector' : 'artist'} view</button></div>}
