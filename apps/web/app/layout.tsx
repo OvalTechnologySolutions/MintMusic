@@ -1,11 +1,19 @@
 import type { Metadata, Viewport } from "next";
-import { Inter, Outfit } from "next/font/google";
+import localFont from "next/font/local";
 import "./globals.css";
 import { Providers } from "../providers";
 import NativeAppBridge from "./components/NativeAppBridge";
 
-const outfit = Outfit({ variable: '--font-outfit', subsets: ['latin'], weight: ['300', '600'] });
-const inter = Inter({ variable: '--font-inter', subsets: ['latin'] });
+const outfit = localFont({
+  src: './fonts/outfit-latin-wght-normal.woff2',
+  variable: '--font-outfit',
+  weight: '100 900',
+});
+const inter = localFont({
+  src: './fonts/inter-latin-wght-normal.woff2',
+  variable: '--font-inter',
+  weight: '100 900',
+});
 
 export const metadata: Metadata = {
   applicationName: 'mintmusic',
