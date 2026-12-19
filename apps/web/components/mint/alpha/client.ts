@@ -11,8 +11,17 @@ export async function api<Result>(path: string, body?: object, options: RequestI
     headers: { 'Content-Type': 'application/json', ...options.headers },
     body: body ? JSON.stringify(body) : undefined,
   });
+  if (!response.ok) {
+    // A proxy can return an empty or HTML error page. Callers still need the HTTP status.
+    const failure = await response.json().catch(error => {
+      if (error instanceof SyntaxError) return null;
+      throw error;
+    });
+    const message = failure?.message ?? failure?.error;
+    throw new ApiFailure(typeof message === 'string' ? message : 'Request failed', response.status,
+      typeof failure?.code === 'string' ? failure.code : 'REQUEST_FAILED');
+  }
   const data = await response.json();
-  if (!response.ok) throw new ApiFailure(data.message ?? data.error ?? 'Request failed', response.status, data.code);
   if (path === 'alpha/me') {
     const demoTour = response.headers.get('X-Mint-Tour-Complete');
     if (demoTour !== null) data.walkthroughComplete = demoTour === 'true';
