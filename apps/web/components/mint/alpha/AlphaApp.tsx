@@ -20,6 +20,8 @@ import { Landing } from './Landing';
 import { usePlayer } from './Player';
 import { Artist, Account, Library, Market } from './Views';
 import { api, ApiFailure, price, songKey, replacePageOption, useData, type Collect, type Order } from './client';
+import { HomeScreenPrompt } from '../../../app/components/HomeScreenPrompt';
+import { useWebInstall } from '../../../app/components/useWebInstall';
 import { Walkthrough } from './Walkthrough';
 import './alpha.css';
 
@@ -30,6 +32,7 @@ type Tab = typeof collectorTabs[number] | typeof artistTabs[number];
 
 export function AlphaApp() {
   const { data, status } = useSession();
+  const install = useWebInstall(true);
   const user = data?.user?.id ?? status;
   const params = useSearchParams();
   const gift = params.get('gift');
@@ -55,16 +58,20 @@ export function AlphaApp() {
       replacePageOption('panel', null);
       identity.retry();
     }
-    return <Paywall context={context} cancel={context.member ? closePlans : undefined}
-      refresh={closePlans} />;
+    return <>
+      <Paywall context={context} cancel={context.member ? closePlans : undefined} refresh={closePlans} />
+      {!context.member && <HomeScreenPrompt install={install} />}
+    </>;
   }
-  if (context?.member) return <Workspace key={user + context.activeRole} context={context} reload={identity.retry} plans={() => replacePageOption('panel', 'plans')} />;
+  if (context?.member) return <Workspace key={user + context.activeRole} install={install} context={context} reload={identity.retry} plans={() => replacePageOption('panel', 'plans')} />;
   return <main className="alpha mint-landing"><div><MintMusicLogo size={48} /><h1>hear it fresh</h1>
     {identity.error ? <button onClick={identity.retry}>Connection failed · Retry</button> : <p>Connecting…</p>}
   </div></main>;
 }
 
-function Workspace({ context, reload, plans }: { context: Context; plans: () => void; reload: () => void }) {
+function Workspace({ context, reload, plans, install }: {
+  context: Context; plans: () => void; reload: () => void; install: ReturnType<typeof useWebInstall>;
+}) {
   const params = useSearchParams();
   const access = mintAccess(context.allowedRoles);
   const [license, setLicense] = useState(access.collector ? params.get('license') : null);
@@ -207,6 +214,7 @@ function Workspace({ context, reload, plans }: { context: Context; plans: () => 
         refresh={() => setRevision(value => value + 1)} />}
       {artist && tab === 'Drop music' && <SongDrop fixture={context.fixture} />}
       {artist && tab === 'Merch & physical' && <MerchDrop />}
+      <HomeScreenPrompt install={install} account={tab === 'Account'} autoOpen={!license && !order} />
       {tab === 'Account' && <>
         {!tourOpen && <button onClick={() => {
           setLicense(null);

@@ -1,0 +1,72 @@
+:global(body):has(.sheet[open]) {
+  overflow: hidden;
+}
+
+dialog.sheet {
+  position: fixed;
+  inset: auto 0 0;
+  margin: 0 auto;
+  width: min(100%, 460px);
+  max-width: 100%;
+  max-height: calc(100dvh - max(16px, env(safe-area-inset-top)));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 28px clamp(18px, 6vw, 32px) max(22px, env(safe-area-inset-bottom));
+  border: 1px solid #ffffff21;
+  border-bottom: none;
+  border-radius: 30px 30px 0 0;
+  color: #fcfdfd;
+  background: radial-gradient(ellipse 82% 200px at 50% 0%, #224439, transparent), #171e1e;
+  text-align: center;
+  box-shadow: 0 -12px 56px #0005;
+}
+dialog.sheet::backdrop { background: #050b0ad1; backdrop-filter: blur(7px); }
+.sheet .icon { margin: 0 auto; border-radius: 23%; box-shadow: 0 6px 22px #0817114d; }
+dialog.sheet h2 { font: 600 clamp(24px, 7vw, 30px)/1.15 var(--font-outfit), sans-serif; letter-spacing: -.035em; margin: 16px 0 6px; }
+dialog.sheet p { max-width: 31ch; color: #bfd1ca; margin: 0 auto; font-size: 15px; line-height: 1.45; }
+.steps {
+  counter-reset: step;
+  display: grid;
+  gap: 16px;
+  margin: 24px 0 0;
+  padding: 0;
+  list-style: none;
+  color: #d4dfdc;
+  text-align: left;
+  font-size: 15px;
+  line-height: 1.5;
+}
+.steps li { display: flex; gap: 13px; align-items: baseline; }
+.steps li::before {
+  counter-increment: step;
+  content: counter(step);
+  flex: 0 0 27px;
+  text-align: center;
+  font: 600 14px/27px var(--font-outfit), sans-serif;
+  color: var(--mint-secondary);
+  background: #6fe3b417;
+  border-radius: 50%;
+}
+.sheet .steps strong { display: inline; color: white; font-weight: 600; }
+.sheet button { cursor: pointer; font-weight: 600; }
+.sheet button.close {
+  position: absolute; top: 10px; right: 10px; display: grid; place-items: center;
+  width: 44px; height: 44px; padding: 0; background: transparent; color: #c3d4cd; border: none;
+}
+.sheet button.confirm {
+  display: block; width: 100%; margin-top: 26px; min-height: 50px; border-radius: 18px;
+  border: none; background: var(--mint-secondary); color: #081713; font-size: 16px;
+}
+.sheet button.confirm:active { background: #a3f2d2; }
+.sheet button.later { color: #bfd1ca; background: transparent; border: none; margin-top: 6px; }
+.sheet button:focus-visible { outline: 2px solid white; outline-offset: 2px; }
+button.reopen { margin: 6px 8px 6px 0; }
+@media (min-width: 520px) {
+  dialog.sheet { inset: 0; margin: auto; border: 1px solid #ffffff21; border-radius: 28px; }
+}
+@media (max-height: 580px) {
+  dialog.sheet { padding-block: 16px max(16px, env(safe-area-inset-bottom)); }
+  .sheet .icon { width: 48px; height: 48px; }
+  .steps { margin-top: 14px; gap: 10px; }
+  .sheet button.confirm { margin-top: 16px; }
+}

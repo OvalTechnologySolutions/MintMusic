@@ -1,6 +1,8 @@
 'use client';
 
 import { useState } from 'react';
+import { HomeScreenPrompt } from '../../app/components/HomeScreenPrompt';
+import { useWebInstall } from '../../app/components/useWebInstall';
 import Web3Provider from '@/components/Web3Provider';
 import { ArtistExperience } from './artist/ArtistExperience';
 import { MintMusicMark } from './brand/MintMusicMark';
@@ -28,6 +30,7 @@ function BrandLoader() {
 }
 
 function Shell() {
+  const install = useWebInstall(true);
   const { hydrated, session, listener, artist, signIn } = useMint();
   const [mode, setMode] = useState<AppMode>('discover');
   const [profileOpen, setProfileOpen] = useState(false);
@@ -64,6 +67,7 @@ function Shell() {
         )}
       </main>
 
+      <HomeScreenPrompt install={install} autoOpen={listener.onboarded && !profileOpen && !uploadOpen} />
       <OnboardingSheet open={!listener.onboarded} onDone={() => setMode('discover')} />
 
       <ProfileSettingsSheet

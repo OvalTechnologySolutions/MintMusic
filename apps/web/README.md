@@ -85,11 +85,12 @@ Design tokens live in `app/globals.css` (`--mint-primary: #7FE9BC`, etc.).
 ### PWA / iOS install
 
 - Manifest: `app/manifest.ts` → served at `/manifest.webmanifest`
-  (`display: standalone`, `start_url: /app`, theme `#0A0A0B`).
-- Icons use the supplied vinyl mark in `app/icon.png`, `app/apple-icon.png`, and `public/icons/`.
-- Apple meta + `viewport-fit=cover` are set in `app/app/layout.tsx`; iOS safe
+  (`display: standalone`, `start_url: /`, theme `#0A0A0B`).
+- Run `node scripts/mobile-icons.mjs` from the repository root to regenerate the black leaf on mint for web, iOS and Android.
+- Signed-in mobile browser users see the install guide once per browser. Reopen it from Account in the alpha or visit `/install`.
+- Apple meta + `viewport-fit=cover` are set in `app/layout.tsx`; iOS safe
   areas are honored via the `mint-safe-*` utilities.
-- Install on iPhone: Safari → Share → **Add to Home Screen** → Add.
+- Install on iPhone: Safari → Share → **Add to Home Screen** → enable **Open as Web App** if shown → Add.
 
 ### Environment variables
 
